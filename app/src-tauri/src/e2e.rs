@@ -120,6 +120,41 @@ fn e2e_sexlab_scene_ports_and_opens() {
     port_then_open_ticked(anub, "Anubs_anubAgrA", "e2e_sexlab", &["Anubs_anubAgrA"]);
 }
 
+/// a walk-in ported alone plays into an end pose of its own, not a loop that snaps back
+#[test]
+#[ignore = "end to end: runs the port, minutes"]
+fn e2e_walk_in_alone_ends_on_its_end_pose() {
+    port_then_open_ticked(
+        "Delta of Venus - Sex Fantasies for OStim NG",
+        "FG3D-FFM_GoToMistressTenderB",
+        "e2e_walkalone",
+        &["FG3D-FFM_GoToMistressTenderB"],
+    );
+    let repo = config::find_roots().expect("repo root").port;
+    let cfg = config::load_config(&repo).expect("config");
+    let run = Path::new(
+        cfg["sources"]["e2e_walkalone"]["run"]
+            .as_str()
+            .expect("run"),
+    );
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(run.join("manifest.json")).unwrap()).unwrap();
+    let ends: Vec<_> = rows.iter().filter(|r| r.get("holdOf").is_some()).collect();
+    assert!(!ends.is_empty(), "no end-pose clip in the manifest");
+    for r in ends {
+        let set = r["npcSet"]
+            .as_str()
+            .unwrap()
+            .trim_end_matches(".anims")
+            .replace('\\', "/");
+        let npz = run
+            .join("clips")
+            .join(&set)
+            .join(format!("{}.npz", r["clip"].as_str().unwrap()));
+        assert!(npz.is_file(), "{} was not written", npz.display());
+    }
+}
+
 /// a walk-in ported with the scene it walks into (Delta of Venus' goto-b slid back when ported alone)
 #[test]
 #[ignore = "end to end: runs the port, minutes"]
