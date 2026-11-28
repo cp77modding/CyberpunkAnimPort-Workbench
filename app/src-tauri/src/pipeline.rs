@@ -708,7 +708,7 @@ pub fn spawn_package(app: AppHandle, repo: PathBuf, a: PackageArgs) -> Result<St
             };
 
             if a.apply_blender {
-                let st = "Applying saved Blender hand-fixes";
+                let st = "Using your saved Blender edits";
                 job.stage(st);
                 let mut applied_any = false;
                 for sc in list_workbench_scenes(&repo, &pack_id)? {
@@ -835,7 +835,7 @@ mod tests {
 
     #[test]
     fn the_version_box_offers_one_that_is_free() {
-        let d = dir("ver");
+        let d = dir("nextver");
         assert_eq!(next_version(&d, "p"), "0.1.0");
         for z in [
             "p-0.1.0.zip",

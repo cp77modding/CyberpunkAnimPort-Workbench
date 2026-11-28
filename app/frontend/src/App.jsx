@@ -30,7 +30,7 @@ const STEPS = [
   { id: 1, label: 'Packs' },
   { id: 2, label: 'Select Animations' },
   { id: 3, label: 'Review & Retarget' },
-  { id: 4, label: 'Blender Hand-Fix' },
+  { id: 4, label: 'Edit in Blender' },
   { id: 5, label: 'Cook & Package' },
 ]
 
@@ -944,7 +944,7 @@ export default function App() {
                   Retargeting & GLB Assembly Complete!
                 </div>
                 <p className="text-sm text-zinc-300">
-                  Would you like to open the Blender 4.5 Hand-Fix Workbench to adjust poses, or skip straight to cooking & packaging all 9 skeletons?
+                  Would you like to fix poses in Blender, or skip straight to cooking & packaging all 9 skeletons?
                 </p>
                 <div className="flex flex-wrap gap-3 pt-1">
                   <button
@@ -955,7 +955,7 @@ export default function App() {
                     className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-sm flex items-center gap-2"
                   >
                     <Wrench className="w-4 h-4" />
-                    Do Manual Blender Work
+                    Edit in Blender
                   </button>
                   <button
                     onClick={() => {
@@ -985,10 +985,10 @@ export default function App() {
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-lg font-semibold">4. Blender 4.5 Hand-Fix Workbench</h2>
+                <h2 className="text-lg font-semibold">4. Edit in Blender</h2>
                 <p className="text-xs text-zinc-400">
-                  Female mesh in Blender is locked to <span className="text-amber-300 font-medium">player_Female</span> (with arms/hands). Male defaults to{' '}
-                  <span className="text-zinc-200 font-medium">Base Male</span>. Final cook expands to all 9 skeletons.
+                  Open a stage, fix the poses, save in Blender, then send it back. Pick the men's and women's bodies
+                  above each list; packaging still builds every body.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1190,7 +1190,7 @@ export default function App() {
                   className="mt-0.5 accent-amber-500 w-4 h-4"
                 />
                 <div>
-                  <div className="text-sm font-medium text-zinc-100">Apply Saved Blender Hand-Fix Edits First</div>
+                  <div className="text-sm font-medium text-zinc-100">Use my saved Blender edits</div>
                   <div className="text-xs text-zinc-400">
                     Detects any modified <code className="text-zinc-300">scene.blend</code> files and patches their bone deltas before cooking.
                   </div>
