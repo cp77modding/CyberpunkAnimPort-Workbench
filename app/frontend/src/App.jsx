@@ -66,6 +66,9 @@ export default function App() {
 
   // Step 3: Review & Retarget
   const [packId, setPackId] = useState('')
+  // the Pack ID the last port ran under: Blender and Package work on it, whatever the box says now
+  const [portedId, setPortedId] = useState('')
+  const workId = portedId || packId
   const [displayName, setDisplayName] = useState('')
   const [retargetJob, setRetargetJob] = useState(null)
   const [retargetPrompt, setRetargetPrompt] = useState(false)
@@ -124,6 +127,7 @@ export default function App() {
           error: data.error,
         })
         if (data.status === 'done') {
+          if (data.result?.pack_id) setPortedId(data.result.pack_id)
           setRetargetPrompt(true)
         }
       } else if (data.kind === 'package') {
@@ -167,6 +171,7 @@ export default function App() {
     setSceneQuery('')
     setActorFilter('ALL')
     setRetargetJob(null)
+    setPortedId('')
     setRetargetPrompt(false)
     setPackageJob(null)
     setWorkbenchScenes([])
@@ -277,7 +282,7 @@ export default function App() {
     }
   }
 
-  async function loadWorkbench(id = packId) {
+  async function loadWorkbench(id = workId) {
     setLoadingWorkbench(true)
     try {
       const list = await invoke('get_workbench', { packId: id })
@@ -296,7 +301,7 @@ export default function App() {
     const femaleBody = femaleBodies[key] || 'default'
     setBusyStage(key)
     try {
-      await invoke('open_in_blender', { packId, scene: sceneKey, stage, maleBody, femaleBody })
+      await invoke('open_in_blender', { packId: workId, scene: sceneKey, stage, maleBody, femaleBody })
       await loadWorkbench()
     } catch (e) {
       fail(e)
@@ -311,7 +316,7 @@ export default function App() {
     const femaleBody = femaleBodies[key] || 'default'
     setBusyStage(key)
     try {
-      await invoke('check_stage_edits', { packId, scene: sceneKey, stage, maleBody, femaleBody, apply })
+      await invoke('check_stage_edits', { packId: workId, scene: sceneKey, stage, maleBody, femaleBody, apply })
       await loadWorkbench()
     } catch (e) {
       fail(e)
@@ -325,8 +330,8 @@ export default function App() {
     setShowLogs(true)
     try {
       const jobId = await invoke('start_package', {
-        packId,
-        displayName: displayName || packId,
+        packId: workId,
+        displayName: displayName || workId,
         version,
         allBodies,
         applyBlender,
@@ -799,6 +804,11 @@ export default function App() {
                   onChange={e => setPackId(slugify(e.target.value))}
                   className="w-full px-3 py-2 text-sm font-mono bg-zinc-950 border border-zinc-800 rounded-lg focus:outline-none focus:border-amber-500"
                 />
+                {portedId && packId !== portedId && (
+                  <p className="text-xs text-amber-300 mt-1">
+                    Ported as <code>{portedId}</code>; Blender and Package keep using that until you retarget under the new name.
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs text-zinc-400 mb-1">Display Name in NightCityNet</label>
@@ -950,7 +960,7 @@ export default function App() {
 
             {workbenchScenes.length === 0 ? (
               <div className="p-10 rounded-xl border border-zinc-800 text-center text-zinc-400 text-sm">
-                No stages found in manifest for <code className="text-zinc-200">{packId}</code>.
+                No stages found in manifest for <code className="text-zinc-200">{workId}</code>.
               </div>
             ) : (
               <div className="space-y-4">
@@ -1085,11 +1095,12 @@ export default function App() {
             <div className="p-5 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Pack ID</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Pack ID (the one it was ported as)</label>
                   <input
-                    value={packId}
-                    onChange={e => setPackId(slugify(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono bg-zinc-950 border border-zinc-800 rounded-lg"
+                    value={workId}
+                    readOnly
+                    title="Packaged under the name it was ported as. To change it, change it on step 3 and retarget again."
+                    className="w-full px-3 py-2 text-sm font-mono bg-zinc-900 text-zinc-400 border border-zinc-800 rounded-lg cursor-not-allowed"
                   />
                 </div>
                 <div>
