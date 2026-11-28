@@ -1,5 +1,5 @@
-//! What a pack id holds: every scene ported into it, across runs. A port runs on the pack's whole pick, the earlier
-//! scenes and the new ones together, so porting one more scene adds it rather than replacing the pack.
+//! What a pack id holds: the scenes its last port ran on. Opening the pack again ticks them, so a port runs on
+//! exactly what is ticked and a scene is dropped only by unticking it.
 use crate::config::load_config;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -14,38 +14,23 @@ fn strings(v: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn union(mut a: Vec<String>, b: &[String]) -> Vec<String> {
-    for s in b {
-        if !a.contains(s) {
-            a.push(s.clone());
-        }
-    }
-    a
-}
-
-/// the earlier pick of `pack_id` joined with this one, (files, scene ids); an earlier pick from another mods-folder
-/// pack is not joined (the same id reused for a different pack starts over)
-pub fn with_earlier(
-    repo: &Path,
-    pack_id: &str,
-    pack_path: &str,
-    files: &[String],
-    scenes: &[String],
-) -> Result<(Vec<String>, Vec<String>), String> {
+/// the scene ids `pack_id` holds, when it was ported from the pack at `pack_path` (the same id reused for another
+/// pack holds none of this one's)
+pub fn held(repo: &Path, pack_id: &str, pack_path: &str) -> Result<Vec<String>, String> {
     let cfg = load_config(repo)?;
     let src = cfg.get("sources").and_then(|s| s.get(pack_id));
     let same = src
         .and_then(|s| s.get("from"))
         .and_then(|v| v.as_str())
         .is_some_and(|f| f.eq_ignore_ascii_case(pack_path));
-    if !same {
-        return Ok((files.to_vec(), scenes.to_vec()));
-    }
-    let picked = src.and_then(|s| s.get("picked"));
-    Ok((
-        union(strings(picked.and_then(|p| p.get("files"))), files),
-        union(strings(picked.and_then(|p| p.get("scenes"))), scenes),
-    ))
+    Ok(if same {
+        strings(
+            src.and_then(|s| s.get("picked"))
+                .and_then(|p| p.get("scenes")),
+        )
+    } else {
+        Vec::new()
+    })
 }
 
 /// record the pick a finished port ran on
@@ -63,7 +48,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn a_second_port_adds_to_the_first() {
+    fn a_pack_holds_what_its_last_port_ran_on() {
         let d = std::env::temp_dir().join(format!("cp77wb_picks_{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
@@ -72,15 +57,13 @@ mod tests {
         fs::write(d.join("build.local.json"), cfg.to_string()).unwrap();
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
 
-        save(&d, "p", &s(&["a.json"]), &s(&["mast1"])).unwrap();
-        let (f, sc) =
-            with_earlier(&d, "p", r"d:\MODS\anub", &s(&["a.json"]), &s(&["agra"])).unwrap();
-        assert_eq!((f, sc.clone()), (s(&["a.json"]), s(&["mast1", "agra"])));
-
-        // the same id for another pack does not carry the first pack's scenes
-        let (_, other) =
-            with_earlier(&d, "p", r"D:\mods\Other", &s(&["b.json"]), &s(&["x"])).unwrap();
-        assert_eq!(other, s(&["x"]));
+        save(&d, "p", &s(&["a.json"]), &s(&["mast1", "agra"])).unwrap();
+        assert_eq!(
+            held(&d, "p", r"d:\MODS\anub").unwrap(),
+            s(&["mast1", "agra"])
+        );
+        // the same id for another pack holds none of the first pack's scenes
+        assert!(held(&d, "p", r"D:\mods\Other").unwrap().is_empty());
         let _ = fs::remove_dir_all(&d);
     }
 }

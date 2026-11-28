@@ -9,27 +9,32 @@ use std::path::Path;
 
 /// one scene of one pack, through the app's own steps, under a pack id of its own (the user's runs are left alone)
 fn port_then_open(pack_name: &str, scene_id: &str, pack_id: &str) {
-    port_then_open_keeping(pack_name, scene_id, pack_id, &[]);
+    port_then_open_ticked(pack_name, scene_id, pack_id, &[scene_id]);
 }
 
-/// the same, and the scenes of earlier ports into `pack_id` must still be on the Blender page
-fn port_then_open_keeping(pack_name: &str, scene_id: &str, pack_id: &str, kept: &[&str]) {
+/// port exactly `ticked` (as the list sends it), then open `scene_id`; the Blender page must show what was ticked
+/// and nothing else (it once showed an earlier port's scene the user had not ticked)
+fn port_then_open_ticked(pack_name: &str, scene_id: &str, pack_id: &str, ticked: &[&str]) {
     let repo = config::find_roots().expect("repo root").port;
     let pack = scanner::scan_packs(&repo)
         .expect("scan_packs")
         .into_iter()
         .find(|p| p.name == pack_name)
         .unwrap_or_else(|| panic!("{pack_name} is not in the mods folder"));
-    let scene = scanner::scan_pack_scenes(&repo, &pack.path, &pack.format)
-        .expect("scene list")
-        .into_iter()
-        .find(|s| s.id == scene_id)
-        .unwrap_or_else(|| panic!("{scene_id} is not in {pack_name}'s list"));
-    assert!(
-        scene.why_not.is_empty(),
-        "{scene_id} is greyed out: {}",
-        scene.why_not
-    );
+    let list = scanner::scan_pack_scenes(&repo, &pack.path, &pack.format).expect("scene list");
+    let picked: Vec<_> = ticked
+        .iter()
+        .map(|t| {
+            let s = list
+                .iter()
+                .find(|s| s.id == *t)
+                .unwrap_or_else(|| panic!("{t} is not in {pack_name}'s list"));
+            assert!(s.why_not.is_empty(), "{t} is greyed out: {}", s.why_not);
+            s
+        })
+        .collect();
+    let mut files: Vec<String> = picked.iter().flat_map(|s| s.rel_files.clone()).collect();
+    files.dedup();
 
     let _slot = pipeline::JobSlot::take().expect("no other job");
     let done = pipeline::run_retarget(
@@ -38,22 +43,28 @@ fn port_then_open_keeping(pack_name: &str, scene_id: &str, pack_id: &str, kept: 
         pack_id.into(),
         pack.path.clone(),
         pack.format.clone(),
-        scene.rel_files.clone(),
-        vec![scene.id.clone()],
+        files,
+        picked.iter().map(|s| s.id.clone()).collect(),
     );
     assert!(
         done.is_ok(),
         "{pack_name}: the port failed: {:?}",
         done.err()
     );
+    // what the list ticks next time it opens this pack
+    let held = crate::picks::held(&repo, pack_id, &pack.path).expect("held");
+    assert_eq!(held, ticked, "{pack_name}: the pack holds {held:?}");
 
     let page = blender::list_workbench_scenes(&repo, pack_id).expect("the Blender page");
-    for k in kept {
-        assert!(
-            page.iter().any(|s| s.scene.eq_ignore_ascii_case(k)),
-            "{pack_name}: porting {scene_id} dropped the earlier {k}"
-        );
-    }
+    let shown: Vec<_> = page.iter().map(|s| s.scene.to_lowercase()).collect();
+    let mut want: Vec<_> = ticked.iter().map(|t| t.to_lowercase()).collect();
+    let mut got = shown.clone();
+    want.sort();
+    got.sort();
+    assert_eq!(
+        got, want,
+        "{pack_name}: ticked {ticked:?}, the Blender page shows {shown:?}"
+    );
     let row = page
         .iter()
         .find(|s| s.scene.eq_ignore_ascii_case(scene_id))
@@ -86,13 +97,16 @@ fn e2e_sexlab_scene_ports_and_opens() {
         "Anubs_f_mast1",
         "e2e_sexlab",
     );
-    // a second port into the same pack adds to it (the user's Anub's pack lost f_mast1 to anubAgrA's port)
-    port_then_open_keeping(
-        "Anubs Animation Pack 02.2023",
+    // the list ticks f_mast1 again and one more is ticked: both are in the pack
+    let anub = "Anubs Animation Pack 02.2023";
+    port_then_open_ticked(
+        anub,
         "Anubs_anubAgrA",
         "e2e_sexlab",
-        &["Anubs_f_mast1"],
+        &["Anubs_f_mast1", "Anubs_anubAgrA"],
     );
+    // f_mast1 unticked: only what is ticked is ported
+    port_then_open_ticked(anub, "Anubs_anubAgrA", "e2e_sexlab", &["Anubs_anubAgrA"]);
 }
 
 #[test]

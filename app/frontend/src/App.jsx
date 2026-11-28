@@ -98,6 +98,12 @@ export default function App() {
   const [applyBlender, setApplyBlender] = useState(true)
   const [packageJob, setPackageJob] = useState(null)
 
+  // the Version box starts at the next free version for this pack, whenever the package step opens
+  useEffect(() => {
+    if (step !== 5 || !workId) return
+    invoke('get_next_version', { packId: workId }).then(setVersion).catch(fail)
+  }, [step, workId, packageJob?.status])
+
   // Setup / Settings modal
   const [showSetup, setShowSetup] = useState(false)
   const [settings, setSettings] = useState(null)
@@ -200,6 +206,9 @@ export default function App() {
     try {
       const list = await invoke('list_pack_scenes', { path: pack.path, fmt: pack.format })
       setScenes(list || [])
+      // what this pack id already holds starts ticked: a port runs on exactly what is ticked
+      const held = new Set(await invoke('get_held_scenes', { packId: defaultId, path: pack.path }))
+      setSelectedRelFiles(new Set((list || []).filter(s => held.has(s.id) && !s.why_not).map(s => s.key)))
     } catch (e) {
       fail(e)
     } finally {

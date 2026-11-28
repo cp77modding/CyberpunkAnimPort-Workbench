@@ -437,11 +437,38 @@ pub fn release_version(dist: &Path, pack_id: &str, requested: &str) -> Result<St
     let zip = dist.join(format!("{pack_id}-{ver}.zip"));
     if zip.exists() {
         return Err(format!(
-            "{} already exists: enter a new version.",
-            zip.display()
+            "{} already exists: use version {} or newer.",
+            zip.display(),
+            next_version(dist, pack_id)
         ));
     }
     Ok(ver.to_string())
+}
+
+/// the version the next zip of `pack_id` takes: one past the newest in dist/ (0.1.2 -> 0.1.3), 0.1.0 for the first
+pub fn next_version(dist: &Path, pack_id: &str) -> String {
+    let prefix = format!("{pack_id}-");
+    let newest = fs::read_dir(dist)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let ver = name
+                .strip_prefix(&prefix)?
+                .strip_suffix(".zip")?
+                .to_string();
+            let nums: Vec<u64> = ver
+                .split('.')
+                .map(|p| p.parse().ok())
+                .collect::<Option<_>>()?;
+            (nums.len() == 3).then_some(nums)
+        })
+        .max();
+    match newest {
+        Some(n) => format!("{}.{}.{}", n[0], n[1], n[2] + 1),
+        None => "0.1.0".into(),
+    }
 }
 
 /// the pack's scene files: hand-edited once written, so packaging writes them only when there are none
@@ -521,20 +548,7 @@ pub fn run_retarget(
 
             let st0 = "Preparing the selected scenes";
             job.stage(st0);
-            let (scene_rel_files, scene_ids) = crate::picks::with_earlier(
-                &repo,
-                &pack_id,
-                &pack_path,
-                &scene_rel_files,
-                &scene_ids,
-            )?;
-            job.log(
-                st0,
-                &format!(
-                    "{} scene(s) in {pack_id}, the earlier ports' included",
-                    scene_ids.len()
-                ),
-            );
+            job.log(st0, &format!("{} scene(s) into {pack_id}", scene_ids.len()));
             let (inp, missing) = prepare_cutdown_input(
                 &work,
                 &pack_id,
@@ -818,6 +832,25 @@ pub fn spawn_package(app: AppHandle, repo: PathBuf, a: PackageArgs) -> Result<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_version_box_offers_one_that_is_free() {
+        let d = dir("ver");
+        assert_eq!(next_version(&d, "p"), "0.1.0");
+        for z in [
+            "p-0.1.0.zip",
+            "p-0.1.2.zip",
+            "p-0.1.10.zip",
+            "pq-0.9.0.zip",
+            "p-x.zip",
+        ] {
+            fs::write(d.join(z), "").unwrap();
+        }
+        let v = next_version(&d, "p");
+        assert_eq!(v, "0.1.11");
+        assert!(release_version(&d, "p", &v).is_ok());
+        assert!(release_version(&d, "p", "0.1.0").is_err());
+    }
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("cp77wb_pipe_{name}_{}", std::process::id()));
