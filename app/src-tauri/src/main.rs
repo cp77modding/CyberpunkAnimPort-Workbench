@@ -2,6 +2,7 @@
 
 mod blender;
 mod config;
+mod e2e;
 mod localcfg;
 mod pipeline;
 mod scanner;

@@ -84,10 +84,22 @@ pub struct JobEvent {
 }
 
 /// one running job: where its log lines and state changes go
-struct Job {
-    app: AppHandle,
+pub struct Job {
+    /// None: no window (the end-to-end test); the lines go to stdout
+    app: Option<AppHandle>,
     id: String,
     kind: &'static str,
+}
+
+impl Job {
+    #[cfg(test)]
+    pub fn headless(kind: &'static str) -> Job {
+        Job {
+            app: None,
+            id: new_job_id("t"),
+            kind,
+        }
+    }
 }
 
 impl Job {
@@ -108,8 +120,17 @@ impl Job {
             result,
             error,
         };
-        if let Err(e) = self.app.emit("job-event", ev) {
-            eprintln!("job {}: event not delivered: {e}", self.id);
+        match &self.app {
+            Some(app) => {
+                if let Err(e) = app.emit("job-event", ev) {
+                    eprintln!("job {}: event not delivered: {e}", self.id);
+                }
+            }
+            None => println!(
+                "[{}] {}",
+                ev.stage,
+                ev.line.or(ev.error).unwrap_or_default()
+            ),
         }
     }
 
@@ -456,14 +477,39 @@ pub fn spawn_retarget(
     let pack_id = clean_pack_id(&pack_id)?;
     let slot = JobSlot::take()?;
     let job = Job {
-        app,
+        app: Some(app),
         id: new_job_id("rt"),
         kind: "retarget",
     };
     let id = job.id.clone();
     std::thread::spawn(move || {
         let _slot = slot;
-        let res = (|| -> Result<Value, String> {
+        let res = run_retarget(
+            &job,
+            repo,
+            pack_id,
+            pack_path,
+            fmt,
+            scene_rel_files,
+            scene_ids,
+        );
+        job.finish(res, "Ready for Blender (optional) or Cook & Package");
+    });
+    Ok(id)
+}
+
+/// the port of the picked scenes, step by step, as the window runs it (and the end-to-end test, with no window)
+pub fn run_retarget(
+    job: &Job,
+    repo: PathBuf,
+    pack_id: String,
+    pack_path: String,
+    fmt: String,
+    scene_rel_files: Vec<String>,
+    scene_ids: Vec<String>,
+) -> Result<Value, String> {
+    {
+        {
             let cfg = load_config(&repo)?;
             let py = find_python();
             let rt = repo.join("tools").join("retarget");
@@ -583,10 +629,8 @@ pub fn spawn_retarget(
             Ok(
                 json!({ "pack_id": pack_id, "run_dir": run_dir.to_string_lossy(), "missing": missing }),
             )
-        })();
-        job.finish(res, "Ready for Blender (optional) or Cook & Package");
-    });
-    Ok(id)
+        }
+    }
 }
 
 pub struct PackageArgs {
@@ -602,7 +646,7 @@ pub fn spawn_package(app: AppHandle, repo: PathBuf, a: PackageArgs) -> Result<St
     let ver = release_version(&repo.join("dist"), &pack_id, &a.version)?;
     let slot = JobSlot::take()?;
     let job = Job {
-        app,
+        app: Some(app),
         id: new_job_id("pk"),
         kind: "package",
     };

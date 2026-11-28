@@ -156,11 +156,34 @@ fn run_cmd(args: &[&str], what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// is this a Blender 4.x: Tenour's tools break on 5.x (Action.fcurves is gone), the port's own Blender is 5.1
+pub fn is_blender4(path: &str) -> bool {
+    let low = path.to_lowercase();
+    low.contains("blender 4.") || low.contains("blender-4.") || low.contains("blender4")
+}
+
+/// the Blender the fix builds with: $BLENDER45, the Locations one if it is a 4.x, else the standard 4.5 install
+pub fn find_blender45(repo: &Path) -> Result<String, String> {
+    let set = find_blender(repo);
+    let candidates = [
+        std::env::var("BLENDER45").unwrap_or_default(),
+        set.clone(),
+        r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe".into(),
+    ];
+    candidates
+        .into_iter()
+        .find(|p| !p.is_empty() && is_blender4(p) && Path::new(p).is_file())
+        .ok_or_else(|| {
+            format!(
+                "Blender 4.5 not found. The Blender fix needs 4.5 (5.x breaks its tools); Locations has {}. \
+                 Install Blender 4.5, or set BLENDER45 to its blender.exe.",
+                if set.is_empty() { "none" } else { &set }
+            )
+        })
+}
+
 fn env_for(repo: &Path) -> Result<HashMap<String, String>, String> {
-    let blender = find_blender(repo);
-    if blender.is_empty() {
-        return Err("Blender 4.5 not found: set it in Locations.".into());
-    }
+    let blender = find_blender45(repo)?;
     let tenour = &roots()?.tenour;
     if !tenour.is_dir() {
         return Err(format!(
@@ -447,15 +470,29 @@ pub fn open_in_blender(
     male: &str,
     female: &str,
 ) -> Result<String, String> {
+    build_stage(repo, pack_id, scene, stage, male, female, true)
+}
+
+/// build the stage, and with `gui` open Blender on it; the end-to-end test builds with no window
+pub fn build_stage(
+    repo: &Path,
+    pack_id: &str,
+    scene: &str,
+    stage: &str,
+    male: &str,
+    female: &str,
+    gui: bool,
+) -> Result<String, String> {
     let st = find_stage(repo, pack_id, scene, stage)?;
-    let mut args = vec![
+    let mut args: Vec<String> = if gui { vec![] } else { vec!["--no-gui".into()] };
+    args.extend([
         "open".into(),
         scene.into(),
         "--stage".into(),
         stage.into(),
         "--source".into(),
         pack_id.into(),
-    ];
+    ]);
     let body = body_arg(&st.roles, male, female);
     if !body.is_empty() {
         args.extend(["--body".into(), body]);
@@ -599,6 +636,19 @@ mod tests {
         .unwrap();
         assert!(port_finished(&d).unwrap());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_fix_never_gets_blender_5() {
+        assert!(is_blender4(
+            r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe"
+        ));
+        assert!(!is_blender4(
+            r"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe"
+        ));
+        assert!(!is_blender4(
+            r"C:\Program Files\Blender Foundation\Blender\blender.exe"
+        ));
     }
 
     #[test]

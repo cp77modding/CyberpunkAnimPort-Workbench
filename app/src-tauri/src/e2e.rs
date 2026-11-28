@@ -1,0 +1,88 @@
+//! The whole path the window takes, with no window: pick a scene, port it, list it on the Blender page, build a
+//! stage. Each step had a test and the handover between them did not: a SexLab pack ported but not yet released
+//! listed no stages. Minutes, not seconds (the port runs), so it is not part of `cargo test`:
+//!     .\check.ps1 -E2e        (cargo test -- --ignored e2e --nocapture --test-threads 1)
+#![cfg(test)]
+
+use crate::{blender, config, pipeline, scanner};
+use std::path::Path;
+
+/// one scene of one pack, through the app's own steps, under a pack id of its own (the user's runs are left alone)
+fn port_then_open(pack_name: &str, scene_id: &str, pack_id: &str) {
+    let repo = config::find_roots().expect("repo root").port;
+    let pack = scanner::scan_packs(&repo)
+        .expect("scan_packs")
+        .into_iter()
+        .find(|p| p.name == pack_name)
+        .unwrap_or_else(|| panic!("{pack_name} is not in the mods folder"));
+    let scene = scanner::scan_pack_scenes(&repo, &pack.path, &pack.format)
+        .expect("scene list")
+        .into_iter()
+        .find(|s| s.id == scene_id)
+        .unwrap_or_else(|| panic!("{scene_id} is not in {pack_name}'s list"));
+    assert!(
+        scene.why_not.is_empty(),
+        "{scene_id} is greyed out: {}",
+        scene.why_not
+    );
+
+    let _slot = pipeline::JobSlot::take().expect("no other job");
+    let done = pipeline::run_retarget(
+        &pipeline::Job::headless("retarget"),
+        repo.clone(),
+        pack_id.into(),
+        pack.path.clone(),
+        pack.format.clone(),
+        scene.rel_files.clone(),
+        vec![scene.id.clone()],
+    );
+    assert!(
+        done.is_ok(),
+        "{pack_name}: the port failed: {:?}",
+        done.err()
+    );
+
+    let page = blender::list_workbench_scenes(&repo, pack_id).expect("the Blender page");
+    let row = page
+        .iter()
+        .find(|s| s.scene.eq_ignore_ascii_case(scene_id))
+        .unwrap_or_else(|| {
+            let shown: Vec<_> = page.iter().map(|s| &s.scene).collect();
+            panic!("{pack_name}: ported {scene_id}, the Blender page shows {shown:?}")
+        });
+    assert!(
+        row.error.is_none(),
+        "{scene_id} cannot be opened: {:?}",
+        row.error
+    );
+    let st = row
+        .stages
+        .first()
+        .unwrap_or_else(|| panic!("{scene_id}: no stages on the Blender page"));
+
+    let blend = blender::build_stage(
+        &repo, pack_id, &row.scene, &st.stage, "default", "default", false,
+    )
+    .unwrap_or_else(|e| panic!("{scene_id} {}: Open failed: {e}", st.stage));
+    assert!(Path::new(&blend).is_file(), "{blend} was not made");
+}
+
+#[test]
+#[ignore = "end to end: runs the port, minutes"]
+fn e2e_sexlab_scene_ports_and_opens() {
+    port_then_open(
+        "Anubs Animation Pack 02.2023",
+        "Anubs_f_mast1",
+        "e2e_sexlab",
+    );
+}
+
+#[test]
+#[ignore = "end to end: runs the port, minutes"]
+fn e2e_ostim_scene_ports_and_opens() {
+    port_then_open(
+        "Lovemaking Compendium for OStim Standalone",
+        "MLCBedAllfoursDoggy",
+        "e2e_ostim",
+    );
+}
