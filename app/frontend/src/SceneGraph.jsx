@@ -39,7 +39,46 @@ export default function SceneGraph({ scenes, selected, onToggle, highlight }) {
     return { edges, pos, width: cols.length * (W + GAP_X) - GAP_X, height: rows * (H + GAP_Y) - GAP_Y }
   }, [scenes])
 
-  if (!layout) return null
+  if (!scenes.length) return null
+  // no scene leads to another (SexLab): each scene as its own chain of stages
+  if (!layout)
+    return (
+      <div className="rounded-xl border border-zinc-800 bg-zinc-900/40">
+        <button onClick={() => setOpen(!open)} className="w-full text-left px-4 py-2.5 text-sm font-semibold flex justify-between">
+          <span>How the scenes connect</span>
+          <span className="text-zinc-500 text-xs">{open ? 'hide' : 'show'}</span>
+        </button>
+        {open && (
+          <div className="overflow-auto max-h-[480px] p-4 border-t border-zinc-800 space-y-1.5">
+            <p className="text-xs text-zinc-400 mb-2">
+              This pack does not link one scene to another: each scene plays its own stages in order.
+            </p>
+            {scenes.map(s => {
+              const on = selected.has(s.key)
+              const dim = highlight && !highlight.has(s.key)
+              return (
+                <div
+                  key={s.key}
+                  onClick={() => !s.why_not && onToggle(s.key)}
+                  title={s.why_not || s.id}
+                  className={`flex items-center gap-1.5 text-[11px] ${s.why_not ? 'opacity-40' : 'cursor-pointer'} ${dim ? 'opacity-30' : ''}`}
+                >
+                  <span className={`w-56 shrink-0 truncate px-2 py-1 rounded border ${on ? 'border-amber-500 bg-amber-500/20 text-amber-300' : 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}>
+                    {s.name || s.id}
+                  </span>
+                  {s.stages.map((st, i) => (
+                    <React.Fragment key={st.stage}>
+                      {i > 0 && <span className="text-zinc-600">→</span>}
+                      <span className="px-1.5 py-1 rounded bg-zinc-800 text-zinc-400 font-mono">{st.stage}</span>
+                    </React.Fragment>
+                  ))}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    )
   const relOf = new Map(scenes.map(s => [s.id, s.key]))
 
   return (
