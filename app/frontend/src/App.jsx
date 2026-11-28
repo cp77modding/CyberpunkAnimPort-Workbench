@@ -209,7 +209,7 @@ export default function App() {
       // what this pack id already holds starts ticked: a port runs on exactly what is ticked
       const held = new Set(await invoke('get_held_scenes', { packId: defaultId, path: pack.path }))
       const ticked = (list || []).filter(s => held.has(s.id) && !s.why_not).map(s => s.key)
-      setSelectedRelFiles(withNext(ticked, list || []))
+      setSelectedRelFiles(new Set(ticked))
     } catch (e) {
       fail(e)
     } finally {
@@ -254,26 +254,12 @@ export default function App() {
     [scenes, selectedRelFiles],
   )
 
-  // ticking a transition (a walk-in) ticks the scene it plays into, and that one's own, or it loops and snaps back
-  function withNext(keys, list = scenes) {
-    const byId = new Map(list.map(s => [s.id, s]))
-    const out = new Set(keys)
-    for (const k of [...out]) {
-      let s = list.find(x => x.key === k)
-      while (s?.next && byId.has(s.next)) {
-        s = byId.get(s.next)
-        if (s.why_not || out.has(s.key)) break
-        out.add(s.key)
-      }
-    }
-    return out
-  }
 
   function toggleScene(relFile) {
     setSelectedRelFiles(prev => {
       const next = new Set(prev)
       if (next.has(relFile)) next.delete(relFile)
-      else return withNext([...next, relFile])
+      else next.add(relFile)
       return next
     })
   }
@@ -286,7 +272,7 @@ export default function App() {
     setSelectedRelFiles(prev => {
       const next = new Set(prev)
       filteredScenes.forEach(s => next.add(s.key))
-      return withNext([...next])
+      return next
     })
   }
 
