@@ -379,6 +379,23 @@ impl<'de> serde::Deserialize<'de> for WorkbenchRole {
     }
 }
 
+/// has a port run got far enough for Blender: a manifest, and the body sets (glb\) the build opens
+pub fn port_finished(run: &Path) -> Result<bool, String> {
+    if !run.join("manifest.json").is_file() {
+        return Ok(false);
+    }
+    let any_glb = walkdir::WalkDir::new(run.join("glb"))
+        .into_iter()
+        .filter_map(Result::ok)
+        .any(|e| e.path().extension().is_some_and(|x| x == "glb"));
+    if !any_glb {
+        return Err("This pack's port stopped before it built the animation sets, so there is nothing to open in \
+                    Blender yet. Run step 3 again and let it finish."
+            .into());
+    }
+    Ok(true)
+}
+
 /// no list until the pack has been retargeted (no manifest yet)
 pub fn list_workbench_scenes(repo: &Path, pack_id: &str) -> Result<Vec<WorkbenchScene>, String> {
     let cfg = crate::config::load_config(repo)?;
@@ -388,7 +405,7 @@ pub fn list_workbench_scenes(repo: &Path, pack_id: &str) -> Result<Vec<Workbench
         .and_then(|s| s.get("run"))
         .and_then(|v| v.as_str());
     match run {
-        Some(r) if Path::new(r).join("manifest.json").is_file() => {}
+        Some(r) if port_finished(Path::new(r))? => {}
         _ => return Ok(Vec::new()),
     }
     ensure_junctions(repo)?;
@@ -557,6 +574,31 @@ mod tests {
             &roles()
         ));
         assert!(fits("default/default", &b(&[]), &roles()));
+    }
+
+    #[test]
+    fn blender_waits_for_a_finished_port() {
+        let d = std::env::temp_dir().join(format!("cp77wb_finished_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("glb").join("p").join("anims").join("npc")).unwrap();
+        assert!(
+            !port_finished(&d).unwrap(),
+            "no manifest: not ported, no list"
+        );
+        fs::write(d.join("manifest.json"), "[]").unwrap();
+        // Lovemaking: the run stopped at the pair fit, before the sets were built
+        assert!(port_finished(&d).unwrap_err().contains("Run step 3 again"));
+        fs::write(
+            d.join("glb")
+                .join("p")
+                .join("anims")
+                .join("npc")
+                .join("x_ma.anims.glb"),
+            "g",
+        )
+        .unwrap();
+        assert!(port_finished(&d).unwrap());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

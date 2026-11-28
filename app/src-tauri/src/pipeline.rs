@@ -482,13 +482,7 @@ pub fn spawn_retarget(
             for m in &missing {
                 job.log(st0, &format!("WARNING: not in the pack: {m}"));
             }
-            for f in ["manifest.json", "scenes.json", "source-map.json"] {
-                let p = run_dir.join(f);
-                if p.is_file() {
-                    fs::remove_file(&p)
-                        .map_err(|e| format!("Failed removing {}: {e}", p.display()))?;
-                }
-            }
+            // the last port's files stay until the reader writes new ones: a run that fails keeps the old port
             update_local_source(&repo, &pack_id, &inp, &run_dir, &fmt)?;
 
             let st1 = "Stage 1: Reading scenes & building manifest";

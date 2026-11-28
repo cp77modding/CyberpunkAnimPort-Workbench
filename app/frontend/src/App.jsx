@@ -283,6 +283,7 @@ export default function App() {
       const list = await invoke('get_workbench', { packId: id })
       setWorkbenchScenes(list || [])
     } catch (e) {
+      setWorkbenchScenes([])
       fail(e)
     } finally {
       setLoadingWorkbench(false)
@@ -472,7 +473,8 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-5 py-6">
         {errorMsg && (
-          <div className="mb-4 p-3 rounded-lg border border-red-500/40 bg-red-500/10 text-red-200 text-xs flex gap-3">
+          // fixed to the window: a click far down the page must still see its error
+          <div className="fixed bottom-4 right-4 left-4 md:left-auto md:w-[640px] z-50 max-h-[50vh] overflow-auto p-3 rounded-lg border border-red-500/60 bg-zinc-950 text-red-200 text-xs flex gap-3 shadow-2xl">
             <pre className="flex-1 whitespace-pre-wrap font-mono">{errorMsg}</pre>
             <button onClick={() => setErrorMsg('')} className="self-start px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700">
               Close
