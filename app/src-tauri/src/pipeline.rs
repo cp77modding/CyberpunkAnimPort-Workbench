@@ -374,6 +374,7 @@ pub fn update_local_source(
     input_dir: &Path,
     run_dir: &Path,
     fmt: &str,
+    pack_path: &str,
 ) -> Result<(), String> {
     let inventory = if fmt == "ostimng" {
         "ostimng"
@@ -387,6 +388,8 @@ pub fn update_local_source(
             .or_insert_with(|| json!(run_dir.to_string_lossy()));
         src.entry("pack").or_insert_with(|| json!(pack_id));
         src.insert("inventory".into(), json!(inventory));
+        // the mods-folder pack this port came from: opening that pack again finds this work (progress.rs)
+        src.insert("from".into(), json!(pack_path));
         src.entry("ship_glb").or_insert(json!(false));
         Ok(())
     })
@@ -529,7 +532,7 @@ pub fn run_retarget(
                 job.log(st0, &format!("WARNING: not in the pack: {m}"));
             }
             // the last port's files stay until the reader writes new ones: a run that fails keeps the old port
-            update_local_source(&repo, &pack_id, &inp, &run_dir, &fmt)?;
+            update_local_source(&repo, &pack_id, &inp, &run_dir, &fmt, &pack_path)?;
 
             let st1 = "Stage 1: Reading scenes & building manifest";
             job.stage(st1);
@@ -847,7 +850,15 @@ mod tests {
             r#"{"sources":{"p":{"run":"R","link":"L","base_bodies":true}}}"#,
         )
         .unwrap();
-        update_local_source(&d, "p", Path::new("IN"), Path::new("OTHER"), "sexlab").unwrap();
+        update_local_source(
+            &d,
+            "p",
+            Path::new("IN"),
+            Path::new("OTHER"),
+            "sexlab",
+            "MODS",
+        )
+        .unwrap();
         let v: Value =
             serde_json::from_str(&fs::read_to_string(d.join("build.local.json")).unwrap()).unwrap();
         let s = &v["sources"]["p"];

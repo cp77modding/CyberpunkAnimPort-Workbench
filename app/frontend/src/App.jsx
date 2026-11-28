@@ -69,6 +69,17 @@ export default function App() {
   // the Pack ID the last port ran under: Blender and Package work on it, whatever the box says now
   const [portedId, setPortedId] = useState('')
   const workId = portedId || packId
+  // earlier ports of the open pack (find_progress): shown as "resume or port again" until one is picked
+  const [progress, setProgress] = useState([])
+
+  function resume(p) {
+    setPackId(p.pack_id)
+    setPortedId(p.pack_id)
+    setRetargetJob({ id: '', status: 'done', stage: 'Resumed', result: { pack_id: p.pack_id } })
+    setProgress([])
+    loadWorkbench(p.pack_id)
+    setStep(4)
+  }
   const [displayName, setDisplayName] = useState('')
   const [retargetJob, setRetargetJob] = useState(null)
   const [retargetPrompt, setRetargetPrompt] = useState(false)
@@ -177,9 +188,14 @@ export default function App() {
     setWorkbenchScenes([])
     setMaleBodies({})
     setFemaleBodies({})
-    setPackId(slugify(pack.name.replace(/for ostim standalone/i, '')))
+    const defaultId = slugify(pack.name.replace(/for ostim standalone/i, ''))
+    setPackId(defaultId)
     setDisplayName(pack.name)
     setStep(2)
+    setProgress([])
+    invoke('find_progress', { path: pack.path, defaultId })
+      .then(p => setProgress(p || []))
+      .catch(e => fail(`Looking for earlier work failed: ${e}`))
     setLoadingScenes(true)
     try {
       const list = await invoke('list_pack_scenes', { path: pack.path, fmt: pack.format })
@@ -565,6 +581,35 @@ export default function App() {
         {/* STEP 2: ANIMATIONS & STAGES TABLE */}
         {step === 2 && selectedPack && (
           <div className="space-y-4 pb-16">
+            {progress.length > 0 && (
+              <div className="p-4 rounded-xl border border-sky-500/40 bg-sky-500/10 space-y-3">
+                <div className="text-sm font-semibold text-sky-200">
+                  You already worked on this pack. Resume it, or pick scenes below to port again?
+                </div>
+                {progress.map(p => (
+                  <div key={p.pack_id} className="flex flex-wrap items-center gap-3 text-xs">
+                    <code className="text-zinc-100">{p.pack_id}</code>
+                    <span className="text-zinc-300">
+                      {p.scenes_ported} scene{p.scenes_ported === 1 ? '' : 's'} ported
+                      {p.stages_built > 0 && ` · ${p.stages_built} stage${p.stages_built === 1 ? '' : 's'} built in Blender`}
+                      {p.stages_unsent > 0 && ` · ${p.stages_unsent} saved, not sent back yet`}
+                      {p.stages_sent > 0 && ` · ${p.stages_sent} sent back`}
+                      {' · '}last changed {new Date(p.changed * 1000).toLocaleString()}
+                    </span>
+                    {p.finished ? (
+                      <button onClick={() => resume(p)} className="px-3 py-1 rounded-lg bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold">
+                        Resume
+                      </button>
+                    ) : (
+                      <span className="text-amber-300">{p.stopped || 'The port did not finish'}: port it again</span>
+                    )}
+                  </div>
+                ))}
+                <button onClick={() => setProgress([])} className="text-xs text-zinc-400 hover:text-zinc-200 underline">
+                  Port again instead
+                </button>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <button

@@ -261,7 +261,7 @@ pub fn body_arg(roles: &[WorkbenchRole], male: &str, female: &str) -> String {
         .join(",")
 }
 
-fn variant(dir: &Path, stage: &str, sent: bool) -> StageVariant {
+pub(crate) fn variant(dir: &Path, stage: &str, sent: bool) -> StageVariant {
     let d = dir.join(stage);
     let blend = d.join("scene.blend");
     let has_blend = blend.is_file();

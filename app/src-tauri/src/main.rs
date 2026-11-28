@@ -5,6 +5,7 @@ mod config;
 mod e2e;
 mod localcfg;
 mod pipeline;
+mod progress;
 mod scanner;
 
 use std::path::PathBuf;
@@ -50,6 +51,17 @@ fn list_pack_scenes(
     fmt: String,
 ) -> Result<Vec<scanner::SceneInfo>, String> {
     scanner::scan_pack_scenes(&state.repo, &path, &fmt)
+}
+
+/// earlier work on the pack at `path`: its ports and the Blender stages edited from them, newest first
+#[tauri::command(async)]
+fn find_progress(
+    state: State<'_, AppState>,
+    path: String,
+    default_id: String,
+) -> Result<Vec<progress::Progress>, String> {
+    let work = config::roots()?.handoff.join("work");
+    progress::find_progress(&state.repo, &work, &path, &default_id)
 }
 
 #[tauri::command]
@@ -198,6 +210,7 @@ fn main() {
             auto_detect_setup,
             list_packs,
             list_pack_scenes,
+            find_progress,
             start_retarget,
             get_workbench,
             open_in_blender,
