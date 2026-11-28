@@ -52,6 +52,10 @@ pub struct SceneInfo {
     pub error: Option<String>,
     /// OStim: the scene ids this one leads to (navigations, auto advance)
     pub goes: Vec<String>,
+    /// unique in the list (a SexLab file holds many scenes, so the file alone is not one)
+    pub key: String,
+    /// why this scene cannot be ported, empty when it can; the screen greys it out, the run refuses it
+    pub why_not: String,
 }
 
 const AUTHOR_HINTS: &[(&str, &str)] = &[
@@ -542,6 +546,8 @@ pub fn parse_scene_list(v: &Value, hkx: &HashMap<String, Vec<PathBuf>>) -> Vec<S
             tracks: track_set.into_iter().collect(),
             error: s.get("error").and_then(|x| x.as_str()).map(String::from),
             goes: strs(s.get("goes")),
+            key: String::new(),
+            why_not: String::new(),
         });
     }
     out
@@ -583,7 +589,26 @@ pub fn scan_pack_scenes(repo: &Path, pack_path: &str, fmt: &str) -> Result<Vec<S
     } else {
         HashMap::new()
     };
-    Ok(parse_scene_list(&v, &hkx))
+    let mut scenes = parse_scene_list(&v, &hkx);
+    mark(&mut scenes, fmt == "ostimng");
+    Ok(scenes)
+}
+
+/// each scene's key and why_not. OStim: a scene none of whose clips is in the pack's .hkx files cannot be ported
+/// (the cut-down copy finds the same files by the same names, `prepare_cutdown_input`)
+pub fn mark(scenes: &mut [SceneInfo], ostim: bool) {
+    for s in scenes.iter_mut() {
+        s.key = format!("{}#{}", s.rel_file, s.id);
+        s.why_not = if let Some(e) = &s.error {
+            format!("Cannot be read: {e}")
+        } else if s.stages.is_empty() {
+            "No stages".into()
+        } else if ostim && s.stages.iter().all(|st| st.hkx_count == 0) {
+            "The pack has no animation files for this scene".into()
+        } else {
+            String::new()
+        };
+    }
 }
 
 #[cfg(test)]

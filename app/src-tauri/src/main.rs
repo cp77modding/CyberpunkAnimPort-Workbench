@@ -59,6 +59,7 @@ fn start_retarget(
     pack_path: String,
     format: String,
     scene_rel_files: Vec<String>,
+    scene_ids: Vec<String>,
 ) -> Result<String, String> {
     if scene_rel_files.is_empty() {
         return Err("Select at least one animation.".into());
@@ -70,6 +71,7 @@ fn start_retarget(
         pack_path,
         format,
         scene_rel_files,
+        scene_ids,
     )
 }
 
@@ -237,5 +239,53 @@ mod tests {
         let wb =
             blender::list_workbench_scenes(&repo, "__nonexistent_pack__").expect("empty workbench");
         assert!(wb.is_empty());
+    }
+
+    /// what the screen lets you pick, the run must take: every pack, every scene the list greys out is refused by
+    /// the cut-down copy, and a spread of the pickable ones goes through. Delta of Venus' MistressTender-12 (no clips
+    /// in the pack) was pickable and the run failed; a SexLab click picked every scene of its file.
+    #[test]
+    fn what_you_can_pick_is_what_ports() {
+        let repo = config::find_roots().expect("repo root").port;
+        let work = std::env::temp_dir().join(format!("cp77wb_pick_{}", std::process::id()));
+        for p in scanner::scan_packs(&repo).expect("scan_packs") {
+            let scenes = scanner::scan_pack_scenes(&repo, &p.path, &p.format)
+                .unwrap_or_else(|e| panic!("{}: {e}", p.path));
+            let keys: std::collections::HashSet<_> = scenes.iter().map(|s| &s.key).collect();
+            assert_eq!(
+                keys.len(),
+                scenes.len(),
+                "{}: two scenes share a key",
+                p.name
+            );
+            let (bad, good): (Vec<_>, Vec<_>) = scenes.iter().partition(|s| !s.why_not.is_empty());
+            let step = (good.len() / 3).max(1);
+            let picks = bad
+                .iter()
+                .map(|s| (s, false))
+                .chain(good.iter().step_by(step).take(3).map(|s| (s, true)));
+            for (s, ok) in picks {
+                if s.error.is_some() {
+                    continue; // the reader cannot read it: never sent
+                }
+                let r = pipeline::prepare_cutdown_input(
+                    &work,
+                    "pick_test",
+                    std::path::Path::new(&p.path),
+                    &p.format,
+                    &s.rel_files,
+                );
+                assert_eq!(
+                    r.is_ok(),
+                    ok,
+                    "{} / {}: greyed out = {}, run said {:?}",
+                    p.name,
+                    s.id,
+                    !ok,
+                    r.err()
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

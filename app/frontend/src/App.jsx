@@ -219,7 +219,7 @@ export default function App() {
   }, [scenes, sceneQuery, actorFilter])
 
   const selectedSceneList = useMemo(
-    () => scenes.filter(s => selectedRelFiles.has(s.rel_file)),
+    () => scenes.filter(s => selectedRelFiles.has(s.key) && !s.why_not),
     [scenes, selectedRelFiles],
   )
 
@@ -232,10 +232,14 @@ export default function App() {
     })
   }
 
+  // why a scene cannot be ported, or '': its file is unreadable, or (OStim) the pack ships none of its clips
+  // the backend's rule (scanner::mark), the same one the run's test checks against the cut-down copy
+  const unportable = sc => sc.why_not || ''
+
   function selectFiltered() {
     setSelectedRelFiles(prev => {
       const next = new Set(prev)
-      filteredScenes.forEach(s => next.add(s.rel_file))
+      filteredScenes.forEach(s => next.add(s.key))
       return next
     })
   }
@@ -263,7 +267,8 @@ export default function App() {
         packId,
         packPath: selectedPack.path,
         format: selectedPack.format,
-        sceneRelFiles: selectedSceneList.flatMap(s => s.rel_files || [s.rel_file]),
+        sceneRelFiles: [...new Set(selectedSceneList.filter(s => !unportable(s)).flatMap(s => s.rel_files || [s.rel_file]))],
+        sceneIds: selectedSceneList.filter(s => !unportable(s)).map(s => s.id),
       })
       activeJobIdRef.current = jobId
       setRetargetJob({ id: jobId, status: 'running', stage: 'Starting...' })
@@ -618,7 +623,7 @@ export default function App() {
                 scenes={scenes}
                 selected={selectedRelFiles}
                 onToggle={toggleScene}
-                highlight={filteredScenes.length < scenes.length ? new Set(filteredScenes.map(s => s.rel_file)) : null}
+                highlight={filteredScenes.length < scenes.length ? new Set(filteredScenes.map(s => s.key)) : null}
               />
               <div className="rounded-xl border border-zinc-800 overflow-hidden bg-zinc-900/40">
                 <table className="w-full text-left border-collapse text-sm">
@@ -627,8 +632,8 @@ export default function App() {
                       <th className="py-2.5 px-3 w-10">
                         {(() => {
                           // every row the search shows: ticked selects them all, unticked clears them
-                          const shown = filteredScenes.filter(s => !s.error)
-                          const n = shown.filter(s => selectedRelFiles.has(s.rel_file)).length
+                          const shown = filteredScenes.filter(s => !unportable(s))
+                          const n = shown.filter(s => selectedRelFiles.has(s.key)).length
                           return (
                             <input
                               type="checkbox"
@@ -639,7 +644,7 @@ export default function App() {
                               onChange={() =>
                                 setSelectedRelFiles(prev => {
                                   const next = new Set(prev)
-                                  shown.forEach(s => (n === shown.length ? next.delete(s.rel_file) : next.add(s.rel_file)))
+                                  shown.forEach(s => (n === shown.length ? next.delete(s.key) : next.add(s.key)))
                                   return next
                                 })
                               }
@@ -657,20 +662,21 @@ export default function App() {
                   </thead>
                   <tbody className="divide-y divide-zinc-800/70">
                     {filteredScenes.map(sc => {
-                      const checked = selectedRelFiles.has(sc.rel_file)
-                      const expanded = expandedScenes.has(sc.rel_file)
+                      const checked = selectedRelFiles.has(sc.key)
+                      const expanded = expandedScenes.has(sc.key)
                       return (
-                        <React.Fragment key={sc.rel_file}>
+                        <React.Fragment key={sc.key}>
                           <tr
-                            className={`hover:bg-zinc-800/40 transition cursor-pointer ${
+                            className={`transition ${unportable(sc) ? 'opacity-50' : 'hover:bg-zinc-800/40 cursor-pointer'} ${
                               checked ? 'bg-amber-500/5' : ''
                             }`}
-                            onClick={() => toggleScene(sc.rel_file)}
+                            onClick={() => !unportable(sc) && toggleScene(sc.key)}
                           >
                             <td className="py-2.5 px-3">
                               <input
                                 type="checkbox"
                                 checked={checked}
+                                disabled={!!unportable(sc)}
                                 onChange={() => {}}
                                 className="accent-amber-500 w-4 h-4 rounded"
                               />
@@ -680,6 +686,7 @@ export default function App() {
                             </td>
                             <td className="py-2.5 px-3">
                               <div className="font-medium text-zinc-100">{sc.name}</div>
+                              {unportable(sc) && <div className="text-xs text-red-300">{unportable(sc)}</div>}
                               <div className="text-xs font-mono text-zinc-500">{sc.id}</div>
                             </td>
                             <td className="py-2.5 px-3">
@@ -691,7 +698,7 @@ export default function App() {
                               <button
                                 onClick={e => {
                                   e.stopPropagation()
-                                  toggleExpand(sc.rel_file)
+                                  toggleExpand(sc.key)
                                 }}
                                 className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
                               >
@@ -813,7 +820,7 @@ export default function App() {
                 </thead>
                 <tbody className="divide-y divide-zinc-800/70">
                   {selectedSceneList.map(sc => (
-                    <tr key={sc.rel_file}>
+                    <tr key={sc.key}>
                       <td className="py-2.5 px-3 font-mono text-xs text-zinc-400">{String(sc.index).padStart(3, '0')}</td>
                       <td className="py-2.5 px-3">
                         <div className="font-medium">{sc.name}</div>
@@ -830,7 +837,7 @@ export default function App() {
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         <button
-                          onClick={() => toggleScene(sc.rel_file)}
+                          onClick={() => toggleScene(sc.key)}
                           className="p-1.5 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10"
                           title="Remove from queue"
                         >

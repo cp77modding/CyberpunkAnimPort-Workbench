@@ -313,6 +313,14 @@ pub fn prepare_cutdown_input(
                 }
             }
         }
+        // stop here, in plain words, rather than let the port fail with "0 scenes read"
+        if copied.is_empty() {
+            return Err(format!(
+                "None of the selected scenes has its animation files in the pack, so there is nothing to port.\n\
+                 The pack ships these scenes without their clips: missing {}",
+                missing.join(", ")
+            ));
+        }
     } else {
         for e in WalkDir::new(pack_root).into_iter().filter_map(Result::ok) {
             let name = e.file_name().to_string_lossy().to_lowercase();
@@ -443,6 +451,7 @@ pub fn spawn_retarget(
     pack_path: String,
     fmt: String,
     scene_rel_files: Vec<String>,
+    scene_ids: Vec<String>,
 ) -> Result<String, String> {
     let pack_id = clean_pack_id(&pack_id)?;
     let slot = JobSlot::take()?;
@@ -489,21 +498,22 @@ pub fn spawn_retarget(
             } else {
                 ("skyrim_scenes_slal.py", "--input")
             };
-            job.run(
-                st1,
-                &py,
-                &[
-                    py_script(&rt, reader),
-                    run_dir.to_string_lossy().into(),
-                    flag.into(),
-                    inp.to_string_lossy().into(),
-                    "--pack".into(),
-                    pack_id.clone(),
-                ],
-                &repo,
-                &[],
-                true,
-            )?;
+            let mut args = vec![
+                py_script(&rt, reader),
+                run_dir.to_string_lossy().into(),
+                flag.into(),
+                inp.to_string_lossy().into(),
+                "--pack".into(),
+                pack_id.clone(),
+            ];
+            // SexLab: one file holds many scenes, so the picked ones are named, not only their files copied
+            if fmt != "ostimng" {
+                let list = inp.with_extension("scenes.txt");
+                fs::write(&list, scene_ids.join("\n"))
+                    .map_err(|e| format!("Failed writing {}: {e}", list.display()))?;
+                args.extend(["--scenes".into(), list.to_string_lossy().into()]);
+            }
+            job.run(st1, &py, &args, &repo, &[], true)?;
 
             let st2 = "Stage 2: Decoding HKX & base retarget";
             job.stage(st2);
@@ -877,6 +887,22 @@ mod tests {
             .join("a_0.hkx")
             .is_file());
         assert_eq!(missing, vec!["A_1.hkx".to_string()]);
+
+        // a scene whose clips the pack does not ship at all (Delta of Venus' MistressTender-12): refused before the port
+        fs::write(
+            scenes.join("gone.json"),
+            r#"{"actors":[{},{}],"speeds":{"medium":{"animation":"Gone"}}}"#,
+        )
+        .unwrap();
+        let err = prepare_cutdown_input(
+            &d.join("work"),
+            "p",
+            &pack,
+            "ostimng",
+            &["SKSE/Plugins/OStim/scenes/gone.json".into()],
+        )
+        .unwrap_err();
+        assert!(err.contains("Gone_0.hkx"), "{err}");
     }
 
     #[test]
