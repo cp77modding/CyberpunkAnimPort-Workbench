@@ -24,16 +24,17 @@ if fmt == "ostimng":
                                   "error": str(e)})
             continue
         n = len(s["actors"])
-        try:                                          # auto advance is a link too; the reader leaves it out
-            auto = json.load(open(p, encoding="utf-8-sig")).get("autoAdvanceDestination")
+        try:                                          # a transition's next scene: ticking it ticks that one too
+            nxt = r.next_of(json.load(open(p, encoding="utf-8-sig")))
         except (OSError, ValueError, AttributeError):
-            auto = None
+            nxt = None
         # links name a scene by its full id ("FG3D/Sta/.../X-01"); the list's id is the file name
-        goes = sorted({g.replace("\\", "/").split("/")[-1] for g in list(s["goes"]) + ([auto] if auto else [])})
+        base = lambda g: g.replace("\\", "/").split("/")[-1]  # noqa: E731
+        goes = sorted({base(g) for g in list(s["goes"]) + ([nxt] if nxt else [])})
         out["scenes"].append({
             "id": s["id"], "file": s["file"], "name": s.get("name") or s["id"], "tags": s.get("tags") or [],
             "furniture": s.get("furniture") or "", "sexes": [a.get("intendedSex") or "" for a in s["actors"]],
-            "goes": goes,
+            "goes": goes, "next": base(nxt) if nxt else None,
             "stages": [{"stage": "speed %d" % (i + 1), "animation": a["animation"],
                         "speed": a.get("playbackSpeed", 1.0),
                         "clips": ["%s_%d" % (a["animation"], k) for k in range(max(n, 1))]}

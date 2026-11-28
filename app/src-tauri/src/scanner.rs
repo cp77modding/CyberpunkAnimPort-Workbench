@@ -52,6 +52,8 @@ pub struct SceneInfo {
     pub error: Option<String>,
     /// OStim: the scene ids this one leads to (navigations, auto advance)
     pub goes: Vec<String>,
+    /// OStim: the scene a transition plays into; ticking the transition ticks it too, or it loops
+    pub next: Option<String>,
     /// unique in the list (a SexLab file holds many scenes, so the file alone is not one)
     pub key: String,
     /// why this scene cannot be ported, empty when it can; the screen greys it out, the run refuses it
@@ -546,6 +548,7 @@ pub fn parse_scene_list(v: &Value, hkx: &HashMap<String, Vec<PathBuf>>) -> Vec<S
             tracks: track_set.into_iter().collect(),
             error: s.get("error").and_then(|x| x.as_str()).map(String::from),
             goes: strs(s.get("goes")),
+            next: s.get("next").and_then(|x| x.as_str()).map(String::from),
             key: String::new(),
             why_not: String::new(),
         });

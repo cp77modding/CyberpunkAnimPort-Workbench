@@ -253,11 +253,26 @@ export default function App() {
     [scenes, selectedRelFiles],
   )
 
+  // ticking a transition (a walk-in) ticks the scene it plays into, and that one's own, or it loops and snaps back
+  function withNext(keys) {
+    const byId = new Map(scenes.map(s => [s.id, s]))
+    const out = new Set(keys)
+    for (const k of [...out]) {
+      let s = scenes.find(x => x.key === k)
+      while (s?.next && byId.has(s.next)) {
+        s = byId.get(s.next)
+        if (s.why_not || out.has(s.key)) break
+        out.add(s.key)
+      }
+    }
+    return out
+  }
+
   function toggleScene(relFile) {
     setSelectedRelFiles(prev => {
       const next = new Set(prev)
       if (next.has(relFile)) next.delete(relFile)
-      else next.add(relFile)
+      else return withNext([...next, relFile])
       return next
     })
   }
@@ -270,7 +285,7 @@ export default function App() {
     setSelectedRelFiles(prev => {
       const next = new Set(prev)
       filteredScenes.forEach(s => next.add(s.key))
-      return next
+      return withNext([...next])
     })
   }
 

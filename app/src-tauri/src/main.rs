@@ -277,6 +277,34 @@ mod tests {
         assert!(wb.is_empty());
     }
 
+    /// every transition's next scene is in its pack's list, so ticking the walk-in can tick it (Delta of Venus'
+    /// goto-b, ported alone, walked forward and snapped back)
+    #[test]
+    fn a_transition_names_a_next_scene_the_list_has() {
+        let repo = config::find_roots().expect("repo root").port;
+        let mut seen = 0;
+        for p in scanner::scan_packs(&repo).expect("scan_packs") {
+            let scenes = scanner::scan_pack_scenes(&repo, &p.path, &p.format)
+                .unwrap_or_else(|e| panic!("{}: {e}", p.path));
+            for s in scenes.iter().filter(|s| s.next.is_some()) {
+                // a next scene in another pack (Lovemaking's walk-ins go into OStim's own) cannot be ticked here
+                let n = s.next.as_deref().unwrap();
+                seen += usize::from(scenes.iter().any(|x| x.id == n));
+            }
+            if p.name.starts_with("Delta of Venus") {
+                let g = scenes
+                    .iter()
+                    .find(|s| s.id == "FG3D-FFM_GoToMistressTenderB")
+                    .expect("goto-b");
+                assert_eq!(g.next.as_deref(), Some("FG3D-FFM_Mistress3P-01"));
+            }
+        }
+        assert!(
+            seen > 0,
+            "no transition in any pack: the check checked nothing"
+        );
+    }
+
     /// what the screen lets you pick, the run must take: every pack, every scene the list greys out is refused by
     /// the cut-down copy, and a spread of the pickable ones goes through. Delta of Venus' MistressTender-12 (no clips
     /// in the pack) was pickable and the run failed; a SexLab click picked every scene of its file.
