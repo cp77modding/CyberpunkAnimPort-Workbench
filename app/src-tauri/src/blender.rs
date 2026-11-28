@@ -1,0 +1,619 @@
+//! The Blender fix, through cp77_handoff's stages.py: `scenes` lists a pack's scenes with their built folders,
+//! `open` builds a stage and opens it, `send` puts a stage's fix back into the port and records it.
+use crate::config::{base_env, find_blender, find_python, roots, CREATE_NO_WINDOW};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::UNIX_EPOCH;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkbenchRole {
+    pub role: String,
+    pub sex: String,
+    pub clip: String,
+}
+
+/// one stage on one body choice: its folder, if built, and where its fix stands
+#[derive(Debug, Clone, Serialize)]
+pub struct StageVariant {
+    pub dir: String,
+    pub blend_path: String,
+    pub has_blend: bool,
+    /// saved in Blender since it was built or last sent
+    pub needs_apply: bool,
+    /// sent back (stages.json's record) and not changed since
+    pub applied: bool,
+    pub status: String,
+    pub deltas: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkbenchStage {
+    pub stage: String,
+    pub label: String,
+    pub roles: Vec<WorkbenchRole>,
+    /// by body key "<man kind>/<woman kind>", e.g. "default/default", "massive/big"
+    pub variants: BTreeMap<String, StageVariant>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkbenchScene {
+    pub index: usize,
+    pub scene: String,
+    pub stages: Vec<WorkbenchStage>,
+    pub male_kinds: Vec<String>,
+    pub female_kinds: Vec<String>,
+    /// stages.py refused this scene (e.g. one actor animated as both sexes)
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EditInspectResult {
+    pub stage_dir: String,
+    pub applied: bool,
+    pub summary_lines: Vec<String>,
+}
+
+fn handoff_dir() -> Result<PathBuf, String> {
+    let h = roots()?.handoff.clone();
+    if !h.join("stages.py").is_file() {
+        return Err(format!(
+            "cp77_handoff not found at {}: set CP77_HANDOFF or \"handoff\" in workbench.json",
+            h.display()
+        ));
+    }
+    Ok(h)
+}
+
+/// cp77_handoff reads the port at ..\cyberpunk_animport: a junction there when the port sits elsewhere.
+/// Only a junction is ever replaced; a real folder there is an error.
+pub fn ensure_junctions(repo: &Path) -> Result<(), String> {
+    let handoff = handoff_dir()?;
+    let wf = handoff
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| handoff.clone());
+    let port_link = wf.join("cyberpunk_animport");
+    let repo_real = fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
+    if port_link.exists() || fs::symlink_metadata(&port_link).is_ok() {
+        if fs::canonicalize(&port_link)
+            .map(|r| r == repo_real)
+            .unwrap_or(false)
+        {
+            return link_bodies(repo, &wf);
+        }
+        if fs::read_link(&port_link).is_err() {
+            return Err(format!(
+                "{} is a real folder, not a link to the port {}: move it away",
+                port_link.display(),
+                repo.display()
+            ));
+        }
+        // a stale junction: rmdir removes the link itself, never what it points at
+        run_cmd(
+            &["/c", "rmdir", &port_link.to_string_lossy()],
+            "removing the old cyberpunk_animport link",
+        )?;
+    }
+    run_cmd(
+        &[
+            "/c",
+            "mklink",
+            "/J",
+            &port_link.to_string_lossy(),
+            &repo.to_string_lossy(),
+        ],
+        "linking cyberpunk_animport",
+    )?;
+    link_bodies(repo, &wf)
+}
+
+/// the bundle's bodies (CyberpunkBlenderWorkflow\assets\bodies) as the port's work\body, when the port has none
+fn link_bodies(repo: &Path, wf: &Path) -> Result<(), String> {
+    let body_link = repo
+        .join("tools")
+        .join("retarget")
+        .join("work")
+        .join("body");
+    let assets = wf.join("assets").join("bodies");
+    if body_link.exists() || !assets.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = body_link.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    run_cmd(
+        &[
+            "/c",
+            "mklink",
+            "/J",
+            &body_link.to_string_lossy(),
+            &assets.to_string_lossy(),
+        ],
+        "linking the bodies",
+    )
+}
+
+fn run_cmd(args: &[&str], what: &str) -> Result<(), String> {
+    let out = Command::new("cmd")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("{what}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{what} failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+        .trim()
+        .to_string());
+    }
+    Ok(())
+}
+
+fn env_for(repo: &Path) -> Result<HashMap<String, String>, String> {
+    let blender = find_blender(repo);
+    if blender.is_empty() {
+        return Err("Blender 4.5 not found: set it in Locations.".into());
+    }
+    let tenour = &roots()?.tenour;
+    if !tenour.is_dir() {
+        return Err(format!(
+            "Tenour's tools not found at {}: set TENOUR or \"tenour\" in workbench.json",
+            tenour.display()
+        ));
+    }
+    let mut env = base_env();
+    env.insert("BLENDER45".into(), blender);
+    env.insert("TENOUR".into(), tenour.to_string_lossy().to_string());
+    // a pipe is the code page otherwise: a non-ASCII path in stages.py's output would come back mangled
+    env.insert("PYTHONIOENCODING".into(), "utf-8".into());
+    Ok(env)
+}
+
+/// python <handoff>\<script> args..., its stdout; a failure carries both outputs
+fn handoff_py(repo: &Path, script: &str, args: &[String]) -> Result<String, String> {
+    let h = handoff_dir()?;
+    let out = Command::new(find_python())
+        .arg(h.join(script))
+        .args(args)
+        .current_dir(&h)
+        .envs(env_for(repo)?)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("Failed running {script}: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    if !out.status.success() {
+        return Err(format!(
+            "{script} {} failed:\n{}\n{}",
+            args.first().map(String::as_str).unwrap_or(""),
+            stdout.trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(stdout)
+}
+
+fn mtime(p: &Path) -> f64 {
+    fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// "<man kind>/<woman kind>" of a folder's bodies ({role: kind}); None when two men (or women) differ
+pub fn body_key(bodies: &BTreeMap<String, String>) -> Option<String> {
+    let kind_of = |prefix: &str| -> Option<String> {
+        let mut kinds: Vec<&String> = bodies
+            .iter()
+            .filter(|(r, _)| r.starts_with(prefix))
+            .map(|(_, k)| k)
+            .collect();
+        kinds.dedup();
+        match kinds.len() {
+            0 => Some("default".into()),
+            1 => Some(kinds[0].clone()),
+            _ => None,
+        }
+    };
+    Some(format!("{}/{}", kind_of("man")?, kind_of("woman")?))
+}
+
+/// stages.py's --body for a stage's cast: every man on `male`, every woman on `female`, default ones left out
+pub fn body_arg(roles: &[WorkbenchRole], male: &str, female: &str) -> String {
+    roles
+        .iter()
+        .filter_map(|r| {
+            let k = if r.sex == "m" { male } else { female };
+            (!k.is_empty() && k != "default").then(|| format!("{}={k}", r.role))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn variant(dir: &Path, stage: &str, sent: bool) -> StageVariant {
+    let d = dir.join(stage);
+    let blend = d.join("scene.blend");
+    let has_blend = blend.is_file();
+    // handoff.py back --apply rewrites baseline.json: a save after it (or after the build) is unsent
+    // no baseline (an old build, or its pose read failed): nothing to compare against, never "pending"
+    let baseline = d.join("baseline.json");
+    let needs_apply = has_blend && baseline.is_file() && mtime(&blend) > mtime(&baseline) + 1.0;
+    let applied = has_blend && sent && !needs_apply;
+    let deltas = fs::read_to_string(d.join("deltas.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let status = if needs_apply {
+        "saved_pending"
+    } else if applied {
+        "applied"
+    } else if has_blend {
+        "opened"
+    } else {
+        "unedited"
+    };
+    StageVariant {
+        dir: dir.to_string_lossy().to_string(),
+        blend_path: blend.to_string_lossy().to_string(),
+        has_blend,
+        needs_apply,
+        applied,
+        status: status.into(),
+        deltas,
+    }
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// does a folder's {role: kind} put every man on the key's man kind and every woman on its woman kind
+pub fn fits(key: &str, bodies: &BTreeMap<String, String>, roles: &[WorkbenchRole]) -> bool {
+    let (male, female) = key.split_once('/').unwrap_or(("default", "default"));
+    roles.iter().all(|r| {
+        let want = if r.sex == "m" { male } else { female };
+        bodies.get(&r.role).map(String::as_str).unwrap_or("default") == want
+    })
+}
+
+/// stages.py scenes --source <pack>, as the screens show it
+pub fn parse_scenes(list: &Value) -> Vec<WorkbenchScene> {
+    let mut out = Vec::new();
+    for (i, e) in list.as_array().into_iter().flatten().enumerate() {
+        let scene = e
+            .get("scene")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let labels = e.get("labels").cloned().unwrap_or(Value::Null);
+        type Folder = (String, PathBuf, Vec<String>, BTreeMap<String, String>);
+        let folders: Vec<Folder> = e
+            .get("folders")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                let bodies: BTreeMap<String, String> =
+                    serde_json::from_value(f.get("bodies").cloned().unwrap_or_default())
+                        .unwrap_or_default();
+                Some((
+                    body_key(&bodies)?,
+                    PathBuf::from(f.get("dir")?.as_str()?),
+                    strings(f.get("sent").unwrap_or(&Value::Null)),
+                    bodies,
+                ))
+            })
+            .collect();
+        let mut stages = Vec::new();
+        if let Some(map) = e.get("stages").and_then(|v| v.as_object()) {
+            let mut names: Vec<&String> = map.keys().collect();
+            names.sort_by_key(|s| s.trim_start_matches('s').parse::<usize>().unwrap_or(0));
+            for st in names {
+                let roles: Vec<WorkbenchRole> =
+                    serde_json::from_value(map[st].clone()).unwrap_or_default();
+                // a folder is this button's only when every role of the stage is on the key's kind
+                let variants = folders
+                    .iter()
+                    .filter(|(key, _, _, bodies)| fits(key, bodies, &roles))
+                    .map(|(key, dir, sent, _)| (key.clone(), variant(dir, st, sent.contains(st))))
+                    .collect();
+                stages.push(WorkbenchStage {
+                    stage: st.clone(),
+                    label: labels
+                        .get(st)
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    roles,
+                    variants,
+                });
+            }
+        }
+        let kinds = |sex: &str| {
+            strings(
+                e.get("kinds")
+                    .and_then(|k| k.get(sex))
+                    .unwrap_or(&Value::Null),
+            )
+        };
+        out.push(WorkbenchScene {
+            index: i + 1,
+            scene,
+            stages,
+            male_kinds: kinds("m"),
+            female_kinds: kinds("f"),
+            error: e.get("error").and_then(|v| v.as_str()).map(String::from),
+        });
+    }
+    out
+}
+
+impl<'de> serde::Deserialize<'de> for WorkbenchRole {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct R {
+            role: String,
+            sex: String,
+            clip: String,
+        }
+        let r = R::deserialize(d)?;
+        Ok(WorkbenchRole {
+            role: r.role,
+            sex: r.sex,
+            clip: r.clip,
+        })
+    }
+}
+
+/// no list until the pack has been retargeted (no manifest yet)
+pub fn list_workbench_scenes(repo: &Path, pack_id: &str) -> Result<Vec<WorkbenchScene>, String> {
+    let cfg = crate::config::load_config(repo)?;
+    let run = cfg
+        .get("sources")
+        .and_then(|s| s.get(pack_id))
+        .and_then(|s| s.get("run"))
+        .and_then(|v| v.as_str());
+    match run {
+        Some(r) if Path::new(r).join("manifest.json").is_file() => {}
+        _ => return Ok(Vec::new()),
+    }
+    ensure_junctions(repo)?;
+    let txt = handoff_py(
+        repo,
+        "stages.py",
+        &["scenes".into(), "--source".into(), pack_id.into()],
+    )?;
+    let v: Value =
+        serde_json::from_str(&txt).map_err(|e| format!("stages.py scenes gave no list: {e}"))?;
+    Ok(parse_scenes(&v))
+}
+
+fn find_stage(
+    repo: &Path,
+    pack_id: &str,
+    scene: &str,
+    stage: &str,
+) -> Result<WorkbenchStage, String> {
+    let sc = list_workbench_scenes(repo, pack_id)?
+        .into_iter()
+        .find(|s| s.scene == scene)
+        .ok_or_else(|| format!("Scene {scene} not found"))?;
+    if let Some(e) = sc.error {
+        return Err(e);
+    }
+    sc.stages
+        .into_iter()
+        .find(|s| s.stage == stage)
+        .ok_or_else(|| format!("Stage {stage} not found in {scene}"))
+}
+
+/// build the stage (once) on these bodies and open it in Blender; returns the .blend
+pub fn open_in_blender(
+    repo: &Path,
+    pack_id: &str,
+    scene: &str,
+    stage: &str,
+    male: &str,
+    female: &str,
+) -> Result<String, String> {
+    let st = find_stage(repo, pack_id, scene, stage)?;
+    let mut args = vec![
+        "open".into(),
+        scene.into(),
+        "--stage".into(),
+        stage.into(),
+        "--source".into(),
+        pack_id.into(),
+    ];
+    let body = body_arg(&st.roles, male, female);
+    if !body.is_empty() {
+        args.extend(["--body".into(), body]);
+    }
+    let out = handoff_py(repo, "stages.py", &args)?;
+    out.lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("open ").map(|p| p.trim().to_string()))
+        .ok_or_else(|| format!("stages.py open did not say what it opened:\n{out}"))
+}
+
+/// a stage's fix: `apply` sends it back into the port (stages.py send, recorded); else a preview of what it moves
+pub fn inspect_stage_edits(
+    repo: &Path,
+    pack_id: &str,
+    scene: &str,
+    stage: &str,
+    male: &str,
+    female: &str,
+    apply: bool,
+) -> Result<EditInspectResult, String> {
+    let st = find_stage(repo, pack_id, scene, stage)?;
+    let key = format!(
+        "{}/{}",
+        if male.is_empty() { "default" } else { male },
+        if female.is_empty() { "default" } else { female }
+    );
+    let v = st
+        .variants
+        .get(&key)
+        .filter(|v| v.has_blend)
+        .ok_or_else(|| {
+            format!("{scene} {stage} is not built on the {key} bodies: open it first")
+        })?;
+    let dir = PathBuf::from(&v.dir);
+    let out = if apply {
+        handoff_py(
+            repo,
+            "stages.py",
+            &[
+                "send".into(),
+                "--dir".into(),
+                v.dir.clone(),
+                "--stage".into(),
+                stage.into(),
+            ],
+        )?
+    } else {
+        handoff_py(
+            repo,
+            "handoff.py",
+            &[
+                "back".into(),
+                "--dir".into(),
+                dir.join(stage).to_string_lossy().to_string(),
+            ],
+        )?
+    };
+    let lines: Vec<String> = out
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty() && !l.starts_with("[handoff] read"))
+        .collect();
+    let json = serde_json::to_string_pretty(&lines).map_err(|e| e.to_string())?;
+    fs::write(dir.join(stage).join("deltas.json"), json)
+        .map_err(|e| format!("writing deltas.json: {e}"))?;
+    Ok(EditInspectResult {
+        stage_dir: dir.join(stage).to_string_lossy().to_string(),
+        applied: apply,
+        summary_lines: lines,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn roles() -> Vec<WorkbenchRole> {
+        [("man", "m"), ("man2", "m"), ("woman", "f")]
+            .iter()
+            .map(|(r, s)| WorkbenchRole {
+                role: r.to_string(),
+                sex: s.to_string(),
+                clip: String::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_body_argument_for_everyone() {
+        assert_eq!(
+            body_arg(&roles(), "massive", "big"),
+            "man=massive,man2=massive,woman=big"
+        );
+        assert_eq!(body_arg(&roles(), "default", "big"), "woman=big");
+        assert_eq!(body_arg(&roles(), "default", "default"), "");
+    }
+
+    #[test]
+    fn a_partial_body_set_fits_no_button() {
+        let b = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(a, k)| (a.to_string(), k.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        // man massive, man2 left default: not "massive/default"
+        assert!(!fits(
+            "massive/default",
+            &b(&[("man", "massive")]),
+            &roles()
+        ));
+        assert!(fits(
+            "massive/default",
+            &b(&[("man", "massive"), ("man2", "massive")]),
+            &roles()
+        ));
+        assert!(fits("default/default", &b(&[]), &roles()));
+    }
+
+    #[test]
+    fn body_keys() {
+        let m = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(body_key(&m(&[])).unwrap(), "default/default");
+        assert_eq!(
+            body_key(&m(&[("man", "massive"), ("woman", "big")])).unwrap(),
+            "massive/big"
+        );
+        assert!(
+            body_key(&m(&[("man", "big"), ("man2", "massive")])).is_none(),
+            "two men on two bodies fit no button"
+        );
+    }
+
+    #[test]
+    fn parses_the_scene_list() {
+        let d = std::env::temp_dir().join(format!("cp77wb_blender_{}", std::process::id()));
+        let st = d.join("sc+man_massive").join("s1");
+        fs::create_dir_all(&st).unwrap();
+        fs::write(st.join("baseline.json"), "{}").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        fs::write(st.join("scene.blend"), "b").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        // touched after the build: the save is newer than baseline.json
+        fs::write(st.join("scene.blend"), "b2").unwrap();
+        let list = serde_json::json!([{
+            "scene": "sc",
+            "kinds": {"m": ["default", "big", "massive"], "f": ["default", "big"]},
+            "labels": {"s1": "speed 1"},
+            "stages": {"s2": [], "s1": [{"role": "man", "sex": "m", "clip": "sc_s1_0"}]},
+            "folders": [{"dir": d.join("sc+man_massive").to_string_lossy(), "bodies": {"man": "massive"}, "built": ["s1"], "sent": ["s1"]}]
+        }, {"scene": "bad", "kinds": {}, "stages": {}, "folders": [], "error": "both sexes"}]);
+        let s = parse_scenes(&list);
+        assert_eq!(s.len(), 2);
+        assert_eq!(
+            s[0].stages
+                .iter()
+                .map(|x| x.stage.as_str())
+                .collect::<Vec<_>>(),
+            ["s1", "s2"]
+        );
+        assert_eq!(s[0].stages[0].label, "speed 1");
+        assert_eq!(s[0].male_kinds, ["default", "big", "massive"]);
+        let v = &s[0].stages[0].variants["massive/default"];
+        assert!(
+            v.has_blend && v.needs_apply && !v.applied,
+            "saved after the send: pending, not applied"
+        );
+        assert!(!s[0].stages[1].variants["massive/default"].has_blend);
+        assert_eq!(s[1].error.as_deref(), Some("both sexes"));
+        let _ = fs::remove_dir_all(&d);
+    }
+}
