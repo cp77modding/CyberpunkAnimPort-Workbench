@@ -9,6 +9,11 @@ use std::path::Path;
 
 /// one scene of one pack, through the app's own steps, under a pack id of its own (the user's runs are left alone)
 fn port_then_open(pack_name: &str, scene_id: &str, pack_id: &str) {
+    port_then_open_keeping(pack_name, scene_id, pack_id, &[]);
+}
+
+/// the same, and the scenes of earlier ports into `pack_id` must still be on the Blender page
+fn port_then_open_keeping(pack_name: &str, scene_id: &str, pack_id: &str, kept: &[&str]) {
     let repo = config::find_roots().expect("repo root").port;
     let pack = scanner::scan_packs(&repo)
         .expect("scan_packs")
@@ -43,6 +48,12 @@ fn port_then_open(pack_name: &str, scene_id: &str, pack_id: &str) {
     );
 
     let page = blender::list_workbench_scenes(&repo, pack_id).expect("the Blender page");
+    for k in kept {
+        assert!(
+            page.iter().any(|s| s.scene.eq_ignore_ascii_case(k)),
+            "{pack_name}: porting {scene_id} dropped the earlier {k}"
+        );
+    }
     let row = page
         .iter()
         .find(|s| s.scene.eq_ignore_ascii_case(scene_id))
@@ -74,6 +85,13 @@ fn e2e_sexlab_scene_ports_and_opens() {
         "Anubs Animation Pack 02.2023",
         "Anubs_f_mast1",
         "e2e_sexlab",
+    );
+    // a second port into the same pack adds to it (the user's Anub's pack lost f_mast1 to anubAgrA's port)
+    port_then_open_keeping(
+        "Anubs Animation Pack 02.2023",
+        "Anubs_anubAgrA",
+        "e2e_sexlab",
+        &["Anubs_f_mast1"],
     );
 }
 

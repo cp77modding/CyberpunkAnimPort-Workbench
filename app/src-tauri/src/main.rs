@@ -4,6 +4,7 @@ mod blender;
 mod config;
 mod e2e;
 mod localcfg;
+mod picks;
 mod pipeline;
 mod progress;
 mod scanner;

@@ -521,6 +521,20 @@ pub fn run_retarget(
 
             let st0 = "Preparing the selected scenes";
             job.stage(st0);
+            let (scene_rel_files, scene_ids) = crate::picks::with_earlier(
+                &repo,
+                &pack_id,
+                &pack_path,
+                &scene_rel_files,
+                &scene_ids,
+            )?;
+            job.log(
+                st0,
+                &format!(
+                    "{} scene(s) in {pack_id}, the earlier ports' included",
+                    scene_ids.len()
+                ),
+            );
             let (inp, missing) = prepare_cutdown_input(
                 &work,
                 &pack_id,
@@ -628,6 +642,7 @@ pub fn run_retarget(
                 &[],
                 true,
             )?;
+            crate::picks::save(&repo, &pack_id, &scene_rel_files, &scene_ids)?;
 
             Ok(
                 json!({ "pack_id": pack_id, "run_dir": run_dir.to_string_lossy(), "missing": missing }),
