@@ -113,8 +113,8 @@ export default function SceneGraph({ scenes, selected, onToggle, highlight }) {
               const on = selected.has(relOf.get(s.id))
               const dim = highlight && !highlight.has(s.key)
               return (
-                <g key={s.key} transform={`translate(${p.x},${p.y})`} onClick={() => onToggle(s.key)} style={{ cursor: 'pointer', opacity: dim ? 0.3 : 1 }}>
-                  <title>{`${s.name}\n${s.id}${s.error ? '\n' + s.error : ''}`}</title>
+                <g key={s.key} transform={`translate(${p.x},${p.y})`} onClick={() => !s.why_not && onToggle(s.key)} style={{ cursor: s.why_not ? 'not-allowed' : 'pointer', opacity: dim || s.why_not ? 0.35 : 1 }}>
+                  <title>{`${s.name}\n${s.id}${s.error ? '\n' + s.error : ''}${s.why_not ? '\n' + s.why_not : ''}`}</title>
                   <rect width={W} height={H} rx="5" fill={on ? '#f59e0b33' : '#18181b'} stroke={s.error ? '#ef4444' : on ? '#f59e0b' : '#3f3f46'} />
                   <text x="8" y={H / 2 + 4} fontSize="11" fill={on ? '#fcd34d' : '#d4d4d8'}>
                     {s.id.length > 28 ? s.id.slice(0, 27) + '…' : s.id}

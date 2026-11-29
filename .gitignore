@@ -3,3 +3,4 @@ app/frontend/dist/
 app/src-tauri/target/
 app/src-tauri/gen/
 *.exe
+app/frontend/public/ui_data.json

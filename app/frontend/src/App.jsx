@@ -769,7 +769,7 @@ export default function App() {
                 </p>
               </div>
               <button
-                disabled={ourPicked.size === 0}
+                disabled={ourPicked.size === 0 || loadingWorkbench}
                 onClick={() => {
                   const pages = new Set(ourGraph.filter(s => ourPicked.has(s.key)).flatMap(s => s.pages))
                   setBlenderOnly(pages)
@@ -1226,6 +1226,11 @@ export default function App() {
               </div>
             ) : (
               <div className="space-y-4">
+                {blenderOnly && !workbenchScenes.some(sc => blenderOnly.has(sc.scene)) && (
+                  <div className="p-10 rounded-xl border border-amber-700 text-center text-amber-200 text-sm">
+                    None of the ticked scenes has an animation here. Go back to step 2 and tick another.
+                  </div>
+                )}
                 {workbenchScenes.filter(sc => !blenderOnly || blenderOnly.has(sc.scene)).map(sc => (
                   <div key={sc.scene} className="rounded-xl border border-zinc-800 bg-zinc-900/50 overflow-hidden">
                     <div className="px-4 py-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between">

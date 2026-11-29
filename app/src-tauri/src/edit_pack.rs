@@ -393,6 +393,8 @@ pub struct GraphScene {
     pub goes: Vec<String>,
     /// the Blender page's scene names its animations make (clip bases: _Sx-Kiss_S1 -> sx-kiss)
     pub pages: Vec<String>,
+    /// why it cannot be ticked (a hub or redirect with no animation of its own); empty when it can
+    pub why_not: String,
 }
 
 pub fn scene_graph(repo: &Path, pack: &str) -> Result<Vec<GraphScene>, String> {
@@ -404,6 +406,10 @@ pub fn scene_graph(repo: &Path, pack: &str) -> Result<Vec<GraphScene>, String> {
     let txt = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     let all: Value = serde_json::from_str(&txt).map_err(|e| format!("{}: {e}", p.display()))?;
     let stage = regex::Regex::new(r"_s\d+$").map_err(|e| e.to_string())?;
+    let on_page: Vec<String> = crate::blender::list_workbench_scenes(repo, pack)?
+        .into_iter()
+        .map(|s| s.scene)
+        .collect();
     let mut out = Vec::new();
     for s in all.as_array().ok_or("scenes.json is not a list")? {
         let id = s["id"].as_str().unwrap_or_default().to_string();
@@ -423,28 +429,36 @@ pub fn scene_graph(repo: &Path, pack: &str) -> Result<Vec<GraphScene>, String> {
                 let a = a.trim_start_matches('_').to_lowercase();
                 stage.replace(&a, "").to_string()
             })
+            .filter(|a| on_page.contains(a))
             .collect();
         pages.sort();
         pages.dedup();
+        let why_not = if pages.is_empty() {
+            "No animation of its own (a hub or a redirect): nothing to edit in Blender".to_string()
+        } else {
+            String::new()
+        };
         out.push(GraphScene {
             key: id.clone(),
             name: s["name"].as_str().unwrap_or(&id).to_string(),
             id,
             goes,
             pages,
+            why_not,
         });
     }
     // a scene the port restored from older OpenSex is on the Blender page but not in scenes.json: a box of its own
     let named: std::collections::HashSet<String> =
         out.iter().flat_map(|s| s.pages.iter().cloned()).collect();
-    for sc in crate::blender::list_workbench_scenes(repo, pack)? {
-        if !named.contains(&sc.scene) {
+    for sc in on_page {
+        if !named.contains(&sc) {
             out.push(GraphScene {
-                id: sc.scene.clone(),
-                key: sc.scene.clone(),
-                name: format!("{} (restored, not in scenes.json)", sc.scene),
+                id: sc.clone(),
+                key: sc.clone(),
+                name: format!("{sc} (restored, not in scenes.json)"),
                 goes: Vec::new(),
-                pages: vec![sc.scene],
+                pages: vec![sc],
+                why_not: String::new(),
             });
         }
     }
@@ -462,6 +476,11 @@ mod graph_tests {
             g.iter().map(|s| s.goes.len()).sum::<usize>() > 100,
             "hardly any links"
         );
+        // a box that can be ticked opens something on the Blender page; one that cannot says why
+        for s in &g {
+            assert_eq!(s.pages.is_empty(), !s.why_not.is_empty(), "{}", s.id);
+        }
+        assert_eq!(g.iter().filter(|s| !s.why_not.is_empty()).count(), 14);
         let named: std::collections::HashSet<_> =
             g.iter().flat_map(|s| s.pages.iter().cloned()).collect();
         let page = crate::blender::list_workbench_scenes(&repo, "opensex").expect("page");
@@ -476,5 +495,23 @@ mod graph_tests {
             missing.len(),
             page.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod ui_data {
+    /// the backend's answers for the UI check (tools/ui_check): `cargo test dump_ui_data -- --ignored`
+    #[test]
+    #[ignore]
+    fn dump_ui_data() {
+        let repo = crate::config::find_roots().expect("repo").port;
+        let v = serde_json::json!({
+            "get_source": crate::source::get(&repo).unwrap(),
+            "list_edit_packs": super::list(&repo).unwrap(),
+            "pack_scene_graph": super::scene_graph(&repo, "opensex").unwrap(),
+            "get_workbench": crate::blender::list_workbench_scenes(&repo, "opensex").unwrap(),
+        });
+        let out = std::env::var("UI_DATA").expect("UI_DATA");
+        std::fs::write(out, serde_json::to_string(&v).unwrap()).unwrap();
     }
 }
