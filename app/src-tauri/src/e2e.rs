@@ -14,7 +14,12 @@ fn port_then_open(pack_name: &str, scene_id: &str, pack_id: &str) {
 
 /// port exactly `ticked` (as the list sends it), then open `scene_id`; the Blender page must show what was ticked
 /// and nothing else (it once showed an earlier port's scene the user had not ticked)
-fn port_then_open_ticked(pack_name: &str, scene_id: &str, pack_id: &str, ticked: &[&str]) {
+fn port_then_open_ticked(
+    pack_name: &str,
+    scene_id: &str,
+    pack_id: &str,
+    ticked: &[&str],
+) -> String {
     let repo = config::find_roots().expect("repo root").port;
     let pack = scanner::scan_packs(&repo)
         .expect("scan_packs")
@@ -98,6 +103,7 @@ fn port_then_open_ticked(pack_name: &str, scene_id: &str, pack_id: &str, ticked:
     )
     .unwrap_or_else(|e| panic!("{scene_id} {}: Open failed: {e}", st.stage));
     assert!(Path::new(&blend).is_file(), "{blend} was not made");
+    blend
 }
 
 #[test]
@@ -118,6 +124,54 @@ fn e2e_sexlab_scene_ports_and_opens() {
     );
     // f_mast1 unticked: only what is ticked is ported
     port_then_open_ticked(anub, "Anubs_anubAgrA", "e2e_sexlab", &["Anubs_anubAgrA"]);
+}
+
+/// a retarget replaces the scene's Blender file (the app reopened one from before a fix), and in it every actor
+/// shorter than the stage is keyed on its last frame, so it stays where its clip ends (goto-b's woman2 and man glided
+/// back to their start)
+#[test]
+#[ignore = "end to end: runs the port, minutes"]
+fn e2e_retarget_replaces_the_blend_and_nobody_glides_back() {
+    let (pack, scene) = (
+        "Delta of Venus - Sex Fantasies for OStim NG",
+        "FG3D-FFM_GoToMistressTenderB",
+    );
+    let first = port_then_open_ticked(pack, scene, "e2e_rebuild", &[scene]);
+    let built = |b: &str| {
+        std::fs::metadata(Path::new(b).with_file_name("handoff.json"))
+            .and_then(|m| m.modified())
+            .expect("handoff.json")
+    };
+    let before = built(&first);
+    let again = port_then_open_ticked(pack, scene, "e2e_rebuild", &[scene]);
+    assert_eq!(first, again, "the same scene opened another file");
+    assert!(
+        built(&again) > before,
+        "retargeted, and {again} is the Blender file from before"
+    );
+
+    let check = r#"
+import glob, os, sys, numpy as np
+bad = []
+for p in glob.glob(os.path.join(sys.argv[1], "*_bones.npz")):
+    d = np.load(p); last = d["loc"].shape[0] - 1; o = d["offs"]
+    if any(d["keys"][o[i]:o[i + 1]].max() != last for i in range(len(o) - 1) if o[i + 1] > o[i]):
+        bad.append(os.path.basename(p))
+print("ok" if not bad else "not keyed on the last frame: " + ", ".join(bad))
+"#;
+    let dir = Path::new(&again).parent().unwrap();
+    let out = std::process::Command::new("python")
+        .args(["-c", check, &dir.to_string_lossy()])
+        .output()
+        .expect("python");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        said.trim(),
+        "ok",
+        "{}{}",
+        said,
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// a walk-in ported alone plays into an end pose of its own, not a loop that snaps back
