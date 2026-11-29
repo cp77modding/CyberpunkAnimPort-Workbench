@@ -305,7 +305,21 @@ fn is_one_pack(dir: &Path) -> bool {
 }
 
 pub fn scan_packs(repo: &Path) -> Result<Vec<PackInfo>, String> {
-    let mods_dir = crate::source::packs_dir(repo)?;
+    scan_packs_in(repo, &crate::source::packs_dir(repo)?)
+}
+
+/// the Skyrim mods folder of the settings, whatever the Source screen holds: the tests' packs
+#[cfg(test)]
+pub fn scan_skyrim_mods(repo: &Path) -> Result<Vec<PackInfo>, String> {
+    let cfg = crate::config::load_config(repo)?;
+    scan_packs_in(
+        repo,
+        Path::new(&crate::config::get_tool_str(&cfg, "skyrim_mods")),
+    )
+}
+
+pub fn scan_packs_in(_repo: &Path, mods_dir: &Path) -> Result<Vec<PackInfo>, String> {
+    let mods_dir = mods_dir.to_path_buf();
     if !mods_dir.is_dir() {
         return Ok(Vec::new());
     }

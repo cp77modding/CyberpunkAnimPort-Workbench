@@ -3,9 +3,9 @@
 mod blender;
 mod config;
 mod e2e;
+mod edit_pack;
 mod localcfg;
 mod opensex;
-mod opensex_finish;
 mod picks;
 mod pipeline;
 mod progress;
@@ -43,20 +43,27 @@ fn auto_detect_setup(state: State<'_, AppState>) -> Result<config::ToolSettings,
     config::auto_detect_setup(&state.repo)
 }
 
-/// OpenSex's last step: the edited sets cooked into the opensex pack; with `pr`, a pull request of them too
+/// one of our packs' last step: the edited sets cooked into it; with `pr`, a pull request of them too
 #[tauri::command]
-fn finish_opensex(
+fn finish_edit(
     app: AppHandle,
     state: State<AppState>,
+    pack: String,
     pr: bool,
     title: String,
 ) -> Result<String, String> {
     let title = if title.trim().is_empty() {
-        "OpenSex: animations edited in Blender".to_string()
+        format!("{pack}: animations edited in Blender")
     } else {
         title.trim().to_string()
     };
-    opensex_finish::spawn(Some(app), state.repo.clone(), pr, title)
+    edit_pack::spawn(Some(app), state.repo.clone(), pack, pr, title)
+}
+
+/// the packs in our animations repo that ship their GLBs, so can be edited
+#[tauri::command(async)]
+fn list_edit_packs(state: State<'_, AppState>) -> Result<Vec<edit_pack::EditPack>, String> {
+    edit_pack::list(&state.repo)
 }
 
 #[tauri::command]
@@ -67,6 +74,13 @@ fn get_source(state: State<AppState>) -> Result<source::Source, String> {
 /// save the source; a Git one is cloned or updated now. Returns the folder the Packs screen will read
 #[tauri::command(async)]
 fn set_source(state: State<'_, AppState>, src: source::Source) -> Result<String, String> {
+    if src.kind == "ours" {
+        source::save(&state.repo, &src)?;
+        let cfg = config::load_config(&state.repo)?;
+        return Ok(config::get_packs_dir(&state.repo, &cfg)
+            .to_string_lossy()
+            .to_string());
+    }
     if src.kind == "local" && !std::path::Path::new(src.path.trim()).is_dir() {
         return Err(format!("{} is not a folder", src.path));
     }
@@ -294,7 +308,8 @@ fn main() {
             get_settings,
             save_settings,
             auto_detect_setup,
-            finish_opensex,
+            finish_edit,
+            list_edit_packs,
             get_source,
             set_source,
             list_packs,
@@ -327,7 +342,7 @@ mod tests {
             "config should have tools section"
         );
 
-        let packs = scanner::scan_packs(&repo).expect("scan_packs");
+        let packs = scanner::scan_skyrim_mods(&repo).expect("scan_packs");
         // every pack: the scene list (the port's readers) shows exactly what its card counted. Anub's once
         // listed 0 of 256, Nibbles' 242 files showed as fewer merged scenes.
         for p in &packs {
@@ -353,7 +368,7 @@ mod tests {
     fn a_transition_names_a_next_scene_the_list_has() {
         let repo = config::find_roots().expect("repo root").port;
         let mut seen = 0;
-        for p in scanner::scan_packs(&repo).expect("scan_packs") {
+        for p in scanner::scan_skyrim_mods(&repo).expect("scan_packs") {
             let scenes = scanner::scan_pack_scenes(&repo, &p.path, &p.format)
                 .unwrap_or_else(|e| panic!("{}: {e}", p.path));
             for s in scenes.iter().filter(|s| s.next.is_some()) {
@@ -382,7 +397,7 @@ mod tests {
     fn what_you_can_pick_is_what_ports() {
         let repo = config::find_roots().expect("repo root").port;
         let work = std::env::temp_dir().join(format!("cp77wb_pick_{}", std::process::id()));
-        for p in scanner::scan_packs(&repo).expect("scan_packs") {
+        for p in scanner::scan_skyrim_mods(&repo).expect("scan_packs") {
             let scenes = scanner::scan_pack_scenes(&repo, &p.path, &p.format)
                 .unwrap_or_else(|e| panic!("{}: {e}", p.path));
             let keys: std::collections::HashSet<_> = scenes.iter().map(|s| &s.key).collect();

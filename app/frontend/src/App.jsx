@@ -71,6 +71,7 @@ export default function App() {
   // Step 3: Review & Retarget
   const [packId, setPackId] = useState('')
   const [prTitle, setPrTitle] = useState('')
+  const [editPacks, setEditPacks] = useState([])
   // the Pack ID the last port ran under: Blender and Package work on it, whatever the box says now
   const [portedId, setPortedId] = useState('')
   const workId = portedId || packId
@@ -134,7 +135,6 @@ export default function App() {
         }
       })
       .catch(e => fail(`Checking the tools failed: ${e}`))
-    loadPacks()
 
     // the app runs one job at a time, so every event is the running job's: no id check that could drop the
     // first lines (sent before invoke() returned the id)
@@ -197,6 +197,10 @@ export default function App() {
   async function loadPacks() {
     setLoadingPacks(true)
     try {
+      if (source.kind === 'ours') {
+        setEditPacks((await invoke('list_edit_packs')) || [])
+        return
+      }
       const list = await invoke('list_packs')
       setPacks(list || [])
     } catch (e) {
@@ -204,6 +208,17 @@ export default function App() {
     } finally {
       setLoadingPacks(false)
     }
+  }
+
+  // one of our shipped packs: straight to Blender, nothing is retargeted
+  async function openOurPack(p) {
+    setSelectedPack({ name: p.id, path: p.path, format: 'edit' })
+    setPackId(p.id)
+    setPortedId(p.id)
+    setDisplayName(p.id)
+    setPackageJob(null)
+    setStep(4)
+    await loadWorkbench(p.id)
   }
 
   async function openPack(pack) {
@@ -220,7 +235,7 @@ export default function App() {
     setMaleBodies({})
     setFemaleBodies({})
     // OpenSex is the port's own pack: always ported into "opensex"
-    const defaultId = pack.format === 'opensex' ? 'opensex' : slugify(pack.name.replace(/for ostim standalone/i, ''))
+    const defaultId = slugify(pack.name.replace(/for ostim standalone/i, ''))
     setPackId(defaultId)
     setDisplayName(pack.name)
     setStep(2)
@@ -415,12 +430,12 @@ export default function App() {
     }
   }
 
-  // OpenSex: cook into the opensex pack; with pr, also a pull request with before/after GIFs
-  async function finishOpenSex(pr) {
+  // one of our packs: cook the edited sets into it; with pr, also a pull request with before/after GIFs
+  async function finishEdit(pr) {
     setLogs([])
     setShowLogs(true)
     try {
-      const jobId = await invoke('finish_opensex', { pr, title: prTitle })
+      const jobId = await invoke('finish_edit', { pack: workId, pr, title: prTitle })
       activeJobIdRef.current = jobId
       setPackageJob({ id: jobId, status: 'running', stage: 'Starting...' })
     } catch (e) {
@@ -575,12 +590,13 @@ export default function App() {
         {step === 0 && (
           <div className="space-y-4 max-w-2xl">
             <div>
-              <h2 className="text-lg font-semibold">Where are the Skyrim animations?</h2>
+              <h2 className="text-lg font-semibold">What do you want to work on?</h2>
               <p className="text-xs text-zinc-400">The Packs screen lists the packs this source holds.</p>
             </div>
             {[
-              ['git', 'Git repository', 'Downloaded into the work folder, and updated each time you press Use.'],
-              ['local', 'Local folder', "A mod manager's mods folder, or one pack's own folder."],
+              ['ours', 'Our packs: edit what is already converted', 'The packs in cp77modding/CyberpunkAnimations that ship their animations. Pick one, fix scenes in Blender, then update it locally or send a pull request.'],
+              ['git', 'Convert a Skyrim pack: Git repository', 'Downloaded into the work folder, and updated each time you press Use.'],
+              ['local', 'Convert a Skyrim pack: local folder', "A mod manager's mods folder, or one pack's own folder."],
             ].map(([kind, label, note]) => (
               <label
                 key={kind}
@@ -593,7 +609,7 @@ export default function App() {
                   <span className="font-medium text-sm">{label}</span>
                 </div>
                 <p className="text-xs text-zinc-500 mt-1 ml-5">{note}</p>
-                {source.kind === kind && (
+                {source.kind === kind && kind !== 'ours' && (
                   <input
                     value={kind === 'git' ? source.url : source.path}
                     onChange={e => {
@@ -617,8 +633,45 @@ export default function App() {
           </div>
         )}
 
+        {/* STEP 1: OUR PACKS (edit) */}
+        {step === 1 && source.kind === 'ours' && (
+          <div className="space-y-4 max-w-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-semibold">1. Pick one of our packs to edit</h2>
+                <p className="text-xs text-zinc-400">Packs that ship their animations; the scenes open straight in Blender.</p>
+              </div>
+              <button
+                onClick={() => loadPacks()}
+                className="px-3 py-1.5 text-sm bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingPacks ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+            {editPacks.map(p => (
+              <button
+                key={p.id}
+                disabled={!p.run_ready}
+                onClick={() => openOurPack(p)}
+                className="w-full text-left p-4 rounded-xl border border-zinc-800 bg-zinc-900/40 hover:border-amber-500 disabled:opacity-50"
+              >
+                <div className="font-medium text-sm">{p.id}</div>
+                <div className="text-xs text-zinc-500 mt-1 font-mono">{p.path}</div>
+                <div className="text-xs text-zinc-400 mt-1">
+                  {p.glbs} animation files
+                  {!p.run_ready && ' · its port files are not on this PC, so it cannot be opened here'}
+                </div>
+              </button>
+            ))}
+            {!loadingPacks && editPacks.length === 0 && (
+              <p className="text-sm text-zinc-400">No pack in the animations folder ships its animations.</p>
+            )}
+          </div>
+        )}
+
         {/* STEP 1: PACKS */}
-        {step === 1 && (
+        {step === 1 && source.kind !== 'ours' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -961,8 +1014,6 @@ export default function App() {
                 <label className="block text-xs text-zinc-400 mb-1">Output Pack ID (letters, digits, _)</label>
                 <input
                   value={packId}
-                  readOnly={selectedPack?.format === 'opensex'}
-                  title={selectedPack?.format === 'opensex' ? "OpenSex's scenes go into the mod's own opensex pack" : undefined}
                   onChange={e => setPackId(slugify(e.target.value))}
                   className="w-full px-3 py-2 text-sm font-mono bg-zinc-950 border border-zinc-800 rounded-lg focus:outline-none focus:border-amber-500"
                 />
@@ -1333,7 +1384,7 @@ export default function App() {
                   </>
                 )}
               </button>
-              {selectedPack?.format === 'opensex' && (
+              {selectedPack?.format === 'edit' && (
                 <div className="mt-3 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-2">
                   <input
                     value={prTitle}
@@ -1344,14 +1395,14 @@ export default function App() {
                   <div className="flex gap-2">
                     <button
                       disabled={packageJob?.status === 'running'}
-                      onClick={() => finishOpenSex(false)}
+                      onClick={() => finishEdit(false)}
                       className="flex-1 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-sm"
                     >
                       Update package locally
                     </button>
                     <button
                       disabled={packageJob?.status === 'running'}
-                      onClick={() => finishOpenSex(true)}
+                      onClick={() => finishEdit(true)}
                       className="flex-1 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-sm"
                     >
                       Create PR (before/after GIFs)

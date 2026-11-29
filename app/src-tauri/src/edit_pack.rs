@@ -1,8 +1,11 @@
-//! OpenSex's last step (docs/opensex-edit-flow.md): Update package locally, or that and a pull request in the
-//! animations repo (cp77modding/CyberpunkAnimations) with Skyrim | before | after GIFs of each edited stage.
-use crate::config::{base_env, find_python, load_config, resolve_rel, CREATE_NO_WINDOW};
-use crate::opensex::PACK;
+//! Editing a pack we already ship (docs/edit-our-packs.md): the packs of the animations repo
+//! (cp77modding/CyberpunkAnimations) that ship their GLBs, and the last step: Update package locally, or that and a
+//! pull request with Skyrim | before | after GIFs of each edited stage.
+use crate::config::{
+    base_env, find_python, get_packs_dir, load_config, resolve_rel, CREATE_NO_WINDOW,
+};
 use crate::pipeline::{py_script, Job};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs;
 use std::os::windows::process::CommandExt;
@@ -28,14 +31,55 @@ fn git(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String, String
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-/// the repo the opensex pack is in, and the pack's folder in it ("opensex")
-fn animations_repo(repo: &Path) -> Result<(PathBuf, String), String> {
+#[derive(Serialize, Debug)]
+pub struct EditPack {
+    /// the port source id (build.json "sources")
+    pub id: String,
+    pub path: String,
+    pub glbs: usize,
+    /// the port run is on this PC, so the Blender page has its scenes
+    pub run_ready: bool,
+}
+
+/// our packs that can be edited: a port source whose pack folder ships its GLBs
+pub fn list(repo: &Path) -> Result<Vec<EditPack>, String> {
+    let cfg = load_config(repo)?;
+    let packs = get_packs_dir(repo, &cfg);
+    let mut out = Vec::new();
+    for (id, src) in cfg["sources"].as_object().into_iter().flatten() {
+        let Some(folder) = src["pack"].as_str() else {
+            continue;
+        };
+        let dir = packs.join(folder);
+        let glb = dir.join("glb");
+        if !glb.is_dir() {
+            continue;
+        }
+        let glbs = walkdir::WalkDir::new(&glb)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".glb"))
+            .count();
+        let run = resolve_rel(repo, src["run"].as_str().unwrap_or(""));
+        out.push(EditPack {
+            id: id.clone(),
+            path: dir.to_string_lossy().to_string(),
+            glbs,
+            run_ready: run.join("manifest.json").is_file(),
+        });
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(out)
+}
+
+/// the repo a pack is in, and the pack's folder in it
+fn animations_repo(repo: &Path, pack_id: &str) -> Result<(PathBuf, String), String> {
     let cfg = load_config(repo)?;
     // "pack" is a folder name under "packs"
-    let pack = crate::config::get_packs_dir(repo, &cfg).join(
-        cfg["sources"][PACK]["pack"]
+    let pack = get_packs_dir(repo, &cfg).join(
+        cfg["sources"][pack_id]["pack"]
             .as_str()
-            .ok_or("build.json has no opensex pack folder")?,
+            .ok_or_else(|| format!("build.json has no pack folder for {pack_id}"))?,
     );
     let top = PathBuf::from(git(&pack, &["rev-parse", "--show-toplevel"], &[])?.trim());
     let rel = pack
@@ -67,9 +111,9 @@ pub(crate) fn changed_files(top: &Path, rel: &str) -> Result<Vec<(String, bool)>
 }
 
 /// the stages edited in Blender (sent back now or before): (scene folder, stage, scene)
-fn edited_stages(repo: &Path) -> Result<Vec<(String, String, String)>, String> {
+fn edited_stages(repo: &Path, pack_id: &str) -> Result<Vec<(String, String, String)>, String> {
     let mut out = Vec::new();
-    for sc in crate::blender::list_workbench_scenes(repo, PACK)? {
+    for sc in crate::blender::list_workbench_scenes(repo, pack_id)? {
         for st in &sc.stages {
             for v in st.variants.values().filter(|v| v.applied || v.needs_apply) {
                 out.push((v.dir.clone(), st.stage.clone(), sc.scene.clone()));
@@ -88,39 +132,65 @@ pub(crate) fn slug_of(remote: &str) -> Option<String> {
     Some(format!("{owner}/{name}"))
 }
 
+/// the animation sets an edited stage's people play (stages.json's "set"), as the port's --sets file lists them
+fn sets_of(stages: &[(String, String, String)]) -> Result<Vec<String>, String> {
+    let mut sets = std::collections::BTreeSet::new();
+    for (dir, stage, _) in stages {
+        let p = Path::new(dir).join("stages.json");
+        let txt = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let s: Value = serde_json::from_str(&txt).map_err(|e| format!("{}: {e}", p.display()))?;
+        for x in s["stages"][stage].as_array().into_iter().flatten() {
+            if let Some(set) = x["set"].as_str() {
+                sets.insert(set.to_string());
+            }
+        }
+    }
+    Ok(sets.into_iter().collect())
+}
+
 pub fn spawn(
     app: Option<tauri::AppHandle>,
     repo: PathBuf,
+    pack: String,
     pr: bool,
     title: String,
 ) -> Result<String, String> {
     let slot = crate::pipeline::JobSlot::take()?;
-    let job = Job::new(app, "osx", "package");
+    let job = Job::new(app, "edit", "package");
     let id = job.id();
     std::thread::spawn(move || {
         let _slot = slot;
-        let res = finish(&job, &repo, pr, &title);
+        let res = finish(&job, &repo, &pack, pr, &title);
         job.finish(res, "Complete");
     });
     Ok(id)
 }
 
-pub(crate) fn finish(job: &Job, repo: &Path, pr: bool, title: &str) -> Result<Value, String> {
+pub(crate) fn finish(
+    job: &Job,
+    repo: &Path,
+    pack: &str,
+    pr: bool,
+    title: &str,
+) -> Result<Value, String> {
     let py = find_python();
     let rt = repo.join("tools").join("retarget");
     let cfg = load_config(repo)?;
-    let run = resolve_rel(repo, cfg["sources"][PACK]["run"].as_str().unwrap_or(""));
-    let sets = run.join("app_sets.txt");
-    if !sets.is_file() {
-        return Err("Retarget the OpenSex scenes first.".into());
+    let run = resolve_rel(repo, cfg["sources"][pack]["run"].as_str().unwrap_or(""));
+    crate::pipeline::apply_blender_edits(job, repo, pack)?;
+    let edited = edited_stages(repo, pack)?;
+    if edited.is_empty() {
+        return Err("No stage was edited in Blender: there is nothing to update.".into());
     }
-    crate::pipeline::apply_blender_edits(job, repo, PACK)?;
+    // only the edited sets are cooked: the rest of the pack stays as shipped
+    let sets = run.join("edit_sets.txt");
+    fs::write(&sets, sets_of(&edited)?.join("\n")).map_err(|e| e.to_string())?;
     // rendered before the cook: a rebuilt glb would make the stage rebuild over its "before" copy
     let mut gifs = Vec::new();
     if pr {
         let st = "Rendering before / after GIFs";
         job.stage(st);
-        for (dir, stage, scene) in edited_stages(repo)? {
+        for (dir, stage, scene) in edited.clone() {
             job.log(st, &format!("{scene} {stage}..."));
             let args = ["--dir", &dir, "--stage", &stage, "--before"].map(String::from);
             let out = crate::blender::handoff_py(repo, "compare.py", &args)?;
@@ -130,9 +200,6 @@ pub(crate) fn finish(job: &Job, repo: &Path, pr: bool, title: &str) -> Result<Va
                 .find_map(|l| l.strip_prefix("gif "))
                 .ok_or_else(|| format!("compare.py made no GIF for {scene} {stage}:\n{out}"))?;
             gifs.push((scene, stage, PathBuf::from(gif.trim())));
-        }
-        if gifs.is_empty() {
-            return Err("No stage was edited in Blender: there is nothing to send.".into());
         }
     }
     let only = sets.to_string_lossy().to_string();
@@ -147,25 +214,27 @@ pub(crate) fn finish(job: &Job, repo: &Path, pr: bool, title: &str) -> Result<Va
             py_script(&rt, "skyrim_port.py"),
             step.into(),
             "--source".into(),
-            PACK.into(),
+            pack.into(),
             "--sets".into(),
             only.clone(),
         ];
         job.run(st, &py, &args, repo, &[], true)?;
     }
-    let (top, rel) = animations_repo(repo)?;
+    let (top, rel) = animations_repo(repo, pack)?;
     let changed = changed_files(&top, &rel)?;
     if !pr {
         return Ok(
-            json!({ "pack_id": PACK, "local": true, "changed": changed.len(),
+            json!({ "pack_id": pack, "local": true, "changed": changed.len(),
                           "folder": top.join(&rel).to_string_lossy() }),
         );
     }
     if changed.is_empty() {
-        return Err("The opensex pack did not change: there is nothing to send.".into());
+        return Err(format!(
+            "The {pack} pack did not change: there is nothing to send."
+        ));
     }
     let url = make_pr(job, &top, &changed, &gifs, title)?;
-    Ok(json!({ "pack_id": PACK, "pr_url": url, "changed": changed.len() }))
+    Ok(json!({ "pack_id": pack, "pr_url": url, "changed": changed.len() }))
 }
 
 /// a branch with the changed files and the GIFs, made in a worktree of its own (the user's checkout keeps the local
@@ -264,6 +333,17 @@ fn make_pr(
 
 #[cfg(test)]
 mod tests {
+    /// listed: the packs shipping GLBs, each with some
+    #[test]
+    fn the_editable_packs_are_the_ones_shipping_glbs() {
+        let repo = crate::config::find_roots().expect("repo").port;
+        let packs = super::list(&repo).expect("list");
+        assert!(packs.iter().any(|p| p.id == "opensex"), "{packs:?}");
+        for p in &packs {
+            assert!(p.glbs > 0, "{} has no GLBs", p.id);
+        }
+    }
+
     #[test]
     fn a_remote_names_its_repo() {
         for r in [
@@ -284,7 +364,7 @@ mod tests {
     #[test]
     fn the_pack_lists_its_changed_files() {
         let repo = crate::config::find_roots().expect("repo").port;
-        let (top, rel) = super::animations_repo(&repo).expect("animations repo");
+        let (top, rel) = super::animations_repo(&repo, "opensex").expect("animations repo");
         assert_eq!(rel, "opensex");
         for (p, _) in super::changed_files(&top, &rel).expect("status") {
             assert!(p.starts_with("opensex/"), "{p} is outside the pack");

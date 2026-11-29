@@ -30,7 +30,12 @@ pub fn get(repo: &Path) -> Result<Source, String> {
             .unwrap_or("")
             .to_string()
     };
-    let kind = if s("kind") == "git" { "git" } else { "local" };
+    // with none saved: our own packs, to edit
+    let kind = match s("kind").as_str() {
+        "git" => "git",
+        "local" => "local",
+        _ => "ours",
+    };
     Ok(Source {
         kind: kind.into(),
         url: if s("url").is_empty() {
@@ -47,7 +52,7 @@ pub fn get(repo: &Path) -> Result<Source, String> {
 }
 
 pub fn save(repo: &Path, s: &Source) -> Result<(), String> {
-    if s.kind != "git" && s.kind != "local" {
+    if !["git", "local", "ours"].contains(&s.kind.as_str()) {
         return Err(format!("unknown source kind {}", s.kind));
     }
     crate::localcfg::update(repo, |m| {

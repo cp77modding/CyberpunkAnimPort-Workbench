@@ -1,10 +1,9 @@
 //! The Blender fix, through cp77_handoff's stages.py: `scenes` lists a pack's scenes with their built folders,
 //! `open` builds a stage and opens it, `send` puts a stage's fix back into the port and records it.
 use crate::config::{base_env, find_blender, find_python, roots, CREATE_NO_WINDOW};
-use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -440,40 +439,8 @@ pub fn list_workbench_scenes(repo: &Path, pack_id: &str) -> Result<Vec<Workbench
     )?;
     let v: Value =
         serde_json::from_str(&txt).map_err(|e| format!("stages.py scenes gave no list: {e}"))?;
-    let all = parse_scenes(&v);
-    if pack_id != crate::opensex::PACK {
-        return Ok(all);
-    }
-    // OpenSex's run holds every scene ever ported: the page shows the ones the last Retarget ticked
-    let names = opensex_ticked(repo, &cfg)?;
-    Ok(all
-        .into_iter()
-        .filter(|s| names.contains(&s.scene))
-        .collect())
-}
-
-/// the page's names (clip bases, sx-missionaryhugkiss) of the OpenSex scenes the last Retarget ticked
-fn opensex_ticked(repo: &Path, cfg: &Value) -> Result<HashSet<String>, String> {
-    let from = cfg["sources"][crate::opensex::PACK]["from"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
-    let held = crate::picks::held(repo, crate::opensex::PACK, &from)?;
-    if held.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let stage = Regex::new(r"_s\d+$").map_err(|e| e.to_string())?;
-    Ok(
-        crate::scanner::scan_pack_scenes(repo, &from, crate::opensex::PACK)?
-            .into_iter()
-            .filter(|s| held.contains(&s.id))
-            .flat_map(|s| s.stages)
-            .map(|st| {
-                let a = st.animation.trim_start_matches('_').to_lowercase();
-                stage.replace(&a, "").to_string()
-            })
-            .collect(),
-    )
+    // every scene the pack ships: editing one of ours starts here, with no retarget
+    Ok(parse_scenes(&v))
 }
 
 fn find_stage(

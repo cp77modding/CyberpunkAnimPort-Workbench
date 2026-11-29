@@ -5,6 +5,7 @@
 #![cfg(test)]
 
 use crate::{blender, config, pipeline, scanner};
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 
 /// one scene of one pack, through the app's own steps, under a pack id of its own (the user's runs are left alone)
@@ -21,7 +22,7 @@ fn port_then_open_ticked(
     ticked: &[&str],
 ) -> String {
     let repo = config::find_roots().expect("repo root").port;
-    let pack = scanner::scan_packs(&repo)
+    let pack = scanner::scan_skyrim_mods(&repo)
         .expect("scan_packs")
         .into_iter()
         .find(|p| p.name == pack_name)
@@ -174,6 +175,7 @@ print("ok" if not bad else "not keyed on the last frame: " + ", ".join(bad))
     let dir = Path::new(&again).parent().unwrap();
     let out = std::process::Command::new("python")
         .args(["-c", check, &dir.to_string_lossy()])
+        .creation_flags(crate::config::CREATE_NO_WINDOW)
         .output()
         .expect("python");
     let said = String::from_utf8_lossy(&out.stdout);
@@ -274,9 +276,13 @@ fn e2e_opensex_scene_ports_into_the_opensex_pack() {
     assert_eq!(done.unwrap()["pack_id"], "opensex");
     let held = crate::picks::held(&repo, "opensex", &root).expect("held");
     assert_eq!(held, [scene]);
-    // the Blender page: the ticked scene only, not OpenSex's other 300
+    // the Blender page: every scene the pack ships, the ported one among them
     let page = blender::list_workbench_scenes(&repo, "opensex").expect("the Blender page");
     let shown: Vec<_> = page.iter().map(|s| s.scene.as_str()).collect();
-    assert_eq!(shown, ["sx-missionaryhugkiss"]);
-    assert!(page[0].error.is_none(), "{:?}", page[0].error);
+    assert!(shown.contains(&"sx-missionaryhugkiss"), "{shown:?}");
+    let s = page
+        .iter()
+        .find(|s| s.scene == "sx-missionaryhugkiss")
+        .unwrap();
+    assert!(s.error.is_none(), "{:?}", s.error);
 }
