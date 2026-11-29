@@ -110,6 +110,12 @@ pub(crate) fn changed_files(top: &Path, rel: &str) -> Result<Vec<(String, bool)>
         .collect())
 }
 
+/// (size, write time) of a file, None when it is gone
+fn stamp_of(p: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let m = fs::metadata(p).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
 /// the stages edited in Blender (sent back now or before): (scene folder, stage, scene)
 fn edited_stages(repo: &Path, pack_id: &str) -> Result<Vec<(String, String, String)>, String> {
     let mut out = Vec::new();
@@ -202,6 +208,16 @@ pub(crate) fn finish(
             gifs.push((scene, stage, PathBuf::from(gif.trim())));
         }
     }
+    let (top, rel) = animations_repo(repo, pack)?;
+    // what the checkout already had changed: a pull request carries only what this cook wrote
+    let earlier: std::collections::HashMap<String, Option<(u64, std::time::SystemTime)>> =
+        changed_files(&top, &rel)?
+            .into_iter()
+            .map(|(p, _)| {
+                let k = stamp_of(&top.join(&p));
+                (p, k)
+            })
+            .collect();
     let only = sets.to_string_lossy().to_string();
     for (st, step) in [
         ("Updating GLBs (keeping Blender edits)", "glbs"),
@@ -220,8 +236,10 @@ pub(crate) fn finish(
         ];
         job.run(st, &py, &args, repo, &[], true)?;
     }
-    let (top, rel) = animations_repo(repo, pack)?;
-    let changed = changed_files(&top, &rel)?;
+    let changed: Vec<(String, bool)> = changed_files(&top, &rel)?
+        .into_iter()
+        .filter(|(p, _)| earlier.get(p).is_none_or(|k| *k != stamp_of(&top.join(p))))
+        .collect();
     if !pr {
         return Ok(
             json!({ "pack_id": pack, "local": true, "changed": changed.len(),
@@ -379,6 +397,22 @@ mod tests {
         for (p, _) in super::changed_files(&top, &rel).expect("status") {
             assert!(p.starts_with("opensex/"), "{p} is outside the pack");
         }
+    }
+
+    /// everything a pull request does short of the push: the edited stages, the cook, the files it would carry.
+    /// Writes the user's animations checkout, so run by hand only
+    #[test]
+    #[ignore]
+    fn a_pr_dry_run() {
+        let repo = crate::config::find_roots().expect("repo").port;
+        for s in super::edited_stages(&repo, "opensex").expect("stages") {
+            println!("edited {s:?}");
+        }
+        let job = crate::pipeline::Job::new(None, "edit", "package");
+        let r = super::finish(&job, &repo, "opensex", false, "dry run").expect("update");
+        println!("result {r}");
+        let (top, rel) = super::animations_repo(&repo, "opensex").expect("animations repo");
+        println!("checkout now has {} changed", super::changed_files(&top, &rel).unwrap().len());
     }
 }
 
