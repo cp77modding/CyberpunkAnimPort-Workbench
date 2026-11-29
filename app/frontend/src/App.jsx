@@ -616,7 +616,7 @@ export default function App() {
                       const v = e.target.value
                       setSource(s => (kind === 'git' ? { ...s, url: v } : { ...s, path: v }))
                     }}
-                    placeholder={kind === 'git' ? 'https://github.com/VersuchDrei/OpenSex.git' : 'D:\mods\...'}
+                    placeholder={kind === 'git' ? 'https://github.com/<owner>/<skyrim pack>.git' :'D:\mods\...'}
                     className="mt-3 w-full px-3 py-1.5 text-sm font-mono bg-zinc-950 border border-zinc-700 rounded-lg focus:outline-none focus:border-amber-500"
                   />
                 )}

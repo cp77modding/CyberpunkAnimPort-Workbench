@@ -5,7 +5,6 @@ mod config;
 mod e2e;
 mod edit_pack;
 mod localcfg;
-mod opensex;
 mod picks;
 mod pipeline;
 mod progress;

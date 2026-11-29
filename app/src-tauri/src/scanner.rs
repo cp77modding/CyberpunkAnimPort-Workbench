@@ -353,21 +353,11 @@ pub fn scan_packs_in(_repo: &Path, mods_dir: &Path) -> Result<Vec<PackInfo>, Str
                 })
             };
 
-        // OpenSex: 0SA scene XML; the pack is the port's built-in opensex source (docs/opensex-edit-flow.md)
-        // OpenSex's own marker: OSex and Delta of Venus keep the same 0SA folders and are not OpenSex
-        let osx = root.join(OPENSEX_SCENES);
-        if osx.is_dir() && root.join(r"SKSE\Plugins\Devour\OpenSex.json").is_file() {
-            let n = WalkDir::new(&osx)
-                .into_iter()
-                .filter_map(Result::ok)
-                .filter(|f| {
-                    f.file_type().is_file()
-                        && f.path()
-                            .extension()
-                            .is_some_and(|x| x.eq_ignore_ascii_case("xml"))
-                })
-                .count();
-            pack("opensex", guess_author(&mod_name, "VersuchDrei"), (n, n));
+        // OpenSex is already converted (our opensex pack): edited under Source's "Our packs", never converted again.
+        // Its own marker: OSex and Delta of Venus keep the same 0SA folders and are not OpenSex
+        if root.join(OPENSEX_SCENES).is_dir()
+            && root.join(r"SKSE\Plugins\Devour\OpenSex.json").is_file()
+        {
             continue;
         }
         if let Some(sdir) = find_ostim_scenes_dir(&root) {

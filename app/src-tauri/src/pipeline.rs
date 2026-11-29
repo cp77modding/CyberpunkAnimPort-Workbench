@@ -551,15 +551,6 @@ pub fn run_retarget(
     scene_rel_files: Vec<String>,
     scene_ids: Vec<String>,
 ) -> Result<Value, String> {
-    // OpenSex is the port's own pack: ported into it, whatever the Pack ID box says
-    if fmt == "opensex" {
-        let anims: Vec<String> = crate::scanner::scan_pack_scenes(&repo, &pack_path, &fmt)?
-            .into_iter()
-            .filter(|s| scene_ids.contains(&s.id))
-            .flat_map(|s| s.stages.into_iter().map(|st| st.animation))
-            .collect();
-        return crate::opensex::run(job, repo, pack_path, anims, scene_rel_files, scene_ids);
-    }
     {
         {
             let cfg = load_config(&repo)?;

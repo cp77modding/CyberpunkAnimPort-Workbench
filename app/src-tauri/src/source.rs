@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-pub const OPENSEX_GIT: &str = "https://github.com/VersuchDrei/OpenSex.git";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Source {
@@ -38,11 +37,7 @@ pub fn get(repo: &Path) -> Result<Source, String> {
     };
     Ok(Source {
         kind: kind.into(),
-        url: if s("url").is_empty() {
-            OPENSEX_GIT.into()
-        } else {
-            s("url")
-        },
+        url: s("url"),
         path: if s("path").is_empty() {
             mods
         } else {
@@ -162,8 +157,8 @@ mod e2e {
     #[ignore = "end to end: downloads from GitHub"]
     fn e2e_git_source_downloads_then_updates() {
         let repo = crate::config::find_roots().expect("repo").port;
-        let d = super::sync(&repo, super::OPENSEX_GIT).expect("clone");
+        let d = super::sync(&repo, "https://github.com/VersuchDrei/OpenSex.git").expect("clone");
         assert!(d.join("meshes").is_dir(), "{} has no meshes", d.display());
-        super::sync(&repo, super::OPENSEX_GIT).expect("update");
+        super::sync(&repo, "https://github.com/VersuchDrei/OpenSex.git").expect("update");
     }
 }
