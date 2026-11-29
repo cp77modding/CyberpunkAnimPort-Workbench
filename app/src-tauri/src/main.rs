@@ -199,6 +199,12 @@ fn open_in_blender(
     )
 }
 
+/// stop the GIF being rendered: its script and the Blender it started end, and compare_gif answers "Stopped."
+#[tauri::command]
+fn stop_gif() -> bool {
+    blender::stop_running()
+}
+
 /// Skyrim's bodies on the original clips beside ours, rendered as a GIF and opened in the viewer; returns its path
 #[tauri::command(async)]
 fn compare_gif(
@@ -317,6 +323,7 @@ fn main() {
             save_settings,
             auto_detect_setup,
             finish_edit,
+            stop_gif,
             list_edit_packs,
             pack_scene_graph,
             get_source,

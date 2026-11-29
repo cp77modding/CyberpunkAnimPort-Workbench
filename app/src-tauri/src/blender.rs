@@ -200,16 +200,43 @@ fn env_for(repo: &Path) -> Result<HashMap<String, String>, String> {
 }
 
 /// python <handoff>\<script> args..., its stdout; a failure carries both outputs
+/// the handoff script running now (one at a time: the job slot), so Stop can end it and what it started
+static RUNNING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// end the running handoff script and every process it started (Blender included); false when none runs
+pub fn stop_running() -> bool {
+    let Some(pid) = *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) else {
+        return false;
+    };
+    STOPPED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    true
+}
+
 pub(crate) fn handoff_py(repo: &Path, script: &str, args: &[String]) -> Result<String, String> {
     let h = handoff_dir()?;
-    let out = Command::new(find_python())
+    STOPPED.store(false, std::sync::atomic::Ordering::SeqCst);
+    let child = Command::new(find_python())
         .arg(h.join(script))
         .args(args)
         .current_dir(&h)
         .envs(env_for(repo)?)
         .creation_flags(CREATE_NO_WINDOW)
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| format!("Failed running {script}: {e}"))?;
+    *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
+    let out = child.wait_with_output();
+    *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let out = out.map_err(|e| format!("Failed running {script}: {e}"))?;
+    if STOPPED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        return Err("Stopped.".into());
+    }
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     if !out.status.success() {
         return Err(format!(

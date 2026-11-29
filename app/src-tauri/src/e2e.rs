@@ -244,3 +244,39 @@ fn e2e_ostim_scene_ports_and_opens() {
         "e2e_ostim",
     );
 }
+
+/// Stop on a GIF render ends it within seconds, says "Stopped.", and leaves no Blender of its own behind
+#[test]
+#[ignore]
+fn e2e_a_gif_render_can_be_stopped() {
+    let blenders = || {
+        let out = std::process::Command::new("tasklist")
+            .args(["/FI", "IMAGENAME eq blender.exe", "/NH"])
+            .creation_flags(crate::config::CREATE_NO_WINDOW)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .matches("blender.exe")
+            .count()
+    };
+    let before = blenders();
+    let repo = config::find_roots().expect("repo").port;
+    let run = std::thread::spawn(move || {
+        blender::compare_gif(
+            &repo,
+            "opensex",
+            "sx-missionaryhugkiss",
+            "s1",
+            "default",
+            "default",
+        )
+    });
+    std::thread::sleep(std::time::Duration::from_secs(12));
+    assert!(blender::stop_running(), "nothing was running to stop");
+    let t = std::time::Instant::now();
+    let res = run.join().unwrap();
+    assert!(t.elapsed().as_secs() < 10, "took {:?} to stop", t.elapsed());
+    assert_eq!(res, Err("Stopped.".to_string()));
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(blenders() <= before, "a Blender was left running");
+}

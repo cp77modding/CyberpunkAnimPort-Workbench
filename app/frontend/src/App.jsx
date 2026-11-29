@@ -406,7 +406,7 @@ export default function App() {
       })
       await loadWorkbench()
     } catch (e) {
-      fail(e)
+      if (!String(e).includes('Stopped.')) fail(e)
     } finally {
       clearInterval(tick)
       setBusyStage('')
@@ -1337,6 +1337,16 @@ export default function App() {
                                   {gifBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" /> : <Film className="w-3.5 h-3.5" />}
                                   {gifBusy ? `Rendering GIF… ${gifSecs}s (about 30–60s)` : 'Skyrim vs Ours GIF'}
                                 </button>
+                                {gifBusy && (
+                                  <button
+                                    onClick={() => invoke('stop_gif').catch(fail)}
+                                    title="Stop the render (and the stage build before it)"
+                                    className="px-3 py-1.5 text-xs rounded-lg bg-red-900/60 hover:bg-red-800 border border-red-700 flex items-center gap-1.5"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                    Stop
+                                  </button>
+                                )}
 
                                 <button
                                   disabled={isBusy}
