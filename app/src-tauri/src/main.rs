@@ -59,6 +59,15 @@ fn finish_edit(
     edit_pack::spawn(Some(app), state.repo.clone(), pack, pr, title)
 }
 
+/// one of our packs' scenes and how they lead into each other, for the graph before Blender
+#[tauri::command(async)]
+fn pack_scene_graph(
+    state: State<'_, AppState>,
+    pack: String,
+) -> Result<Vec<edit_pack::GraphScene>, String> {
+    edit_pack::scene_graph(&state.repo, &pipeline::pack_id(&pack)?)
+}
+
 /// the packs in our animations repo that ship their GLBs, so can be edited
 #[tauri::command(async)]
 fn list_edit_packs(state: State<'_, AppState>) -> Result<Vec<edit_pack::EditPack>, String> {
@@ -309,6 +318,7 @@ fn main() {
             auto_detect_setup,
             finish_edit,
             list_edit_packs,
+            pack_scene_graph,
             get_source,
             set_source,
             list_packs,

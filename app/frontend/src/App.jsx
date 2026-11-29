@@ -72,6 +72,10 @@ export default function App() {
   const [packId, setPackId] = useState('')
   const [prTitle, setPrTitle] = useState('')
   const [editPacks, setEditPacks] = useState([])
+  const [ourGraph, setOurGraph] = useState([])
+  const [ourPicked, setOurPicked] = useState(new Set())
+  // the Blender page's scene names to show (our pack's ticked scenes); null shows all
+  const [blenderOnly, setBlenderOnly] = useState(null)
   // the Pack ID the last port ran under: Blender and Package work on it, whatever the box says now
   const [portedId, setPortedId] = useState('')
   const workId = portedId || packId
@@ -217,12 +221,20 @@ export default function App() {
     setPortedId(p.id)
     setDisplayName(p.id)
     setPackageJob(null)
-    setStep(4)
+    setOurPicked(new Set())
+    setBlenderOnly(null)
+    try {
+      setOurGraph((await invoke('pack_scene_graph', { pack: p.id })) || [])
+    } catch (e) {
+      fail(e)
+    }
+    setStep(2)
     await loadWorkbench(p.id)
   }
 
   async function openPack(pack) {
     setSelectedPack(pack)
+    setBlenderOnly(null)
     setScenes([])
     setSelectedRelFiles(new Set())
     setSceneQuery('')
@@ -746,8 +758,45 @@ export default function App() {
           </div>
         )}
 
+        {/* STEP 2 (our pack): the scenes as a graph, ticked ones go to Blender */}
+        {step === 2 && selectedPack?.format === 'edit' && (
+          <div className="space-y-4 pb-16">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold">2. Pick the scenes to edit in {selectedPack.name}</h2>
+                <p className="text-xs text-zinc-400">
+                  Arrows show which scene leads to which. Tick the scenes to fix; only those open on the Blender page.
+                </p>
+              </div>
+              <button
+                disabled={ourPicked.size === 0}
+                onClick={() => {
+                  const pages = new Set(ourGraph.filter(s => ourPicked.has(s.key)).flatMap(s => s.pages))
+                  setBlenderOnly(pages)
+                  setStep(4)
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-zinc-950 font-semibold text-sm"
+              >
+                Edit {ourPicked.size || ''} in Blender →
+              </button>
+            </div>
+            <SceneGraph
+              scenes={ourGraph}
+              selected={ourPicked}
+              onToggle={key => {
+                setOurPicked(prev => {
+                  const n = new Set(prev)
+                  n.has(key) ? n.delete(key) : n.add(key)
+                  return n
+                })
+              }}
+              highlight={null}
+            />
+          </div>
+        )}
+
         {/* STEP 2: ANIMATIONS & STAGES TABLE */}
-        {step === 2 && selectedPack && (
+        {step === 2 && selectedPack && selectedPack.format !== 'edit' && (
           <div className="space-y-4 pb-16">
             {progress.length > 0 && (
               <div className="p-4 rounded-xl border border-sky-500/40 bg-sky-500/10 space-y-3">
@@ -1177,7 +1226,7 @@ export default function App() {
               </div>
             ) : (
               <div className="space-y-4">
-                {workbenchScenes.map(sc => (
+                {workbenchScenes.filter(sc => !blenderOnly || blenderOnly.has(sc.scene)).map(sc => (
                   <div key={sc.scene} className="rounded-xl border border-zinc-800 bg-zinc-900/50 overflow-hidden">
                     <div className="px-4 py-3 bg-zinc-900 border-b border-zinc-800 flex items-center justify-between">
                       <div className="flex items-center gap-3">

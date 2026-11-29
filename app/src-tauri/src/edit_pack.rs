@@ -381,3 +381,100 @@ mod tests {
         }
     }
 }
+
+/// one scene of a pack's scenes.json, for the scene graph: where it leads, and its Blender page names
+#[derive(Serialize, Debug)]
+pub struct GraphScene {
+    pub id: String,
+    /// the graph's selection key
+    pub key: String,
+    pub name: String,
+    /// navigations and auto-advance destinations
+    pub goes: Vec<String>,
+    /// the Blender page's scene names its animations make (clip bases: _Sx-Kiss_S1 -> sx-kiss)
+    pub pages: Vec<String>,
+}
+
+pub fn scene_graph(repo: &Path, pack: &str) -> Result<Vec<GraphScene>, String> {
+    let cfg = load_config(repo)?;
+    let folder = cfg["sources"][pack]["pack"]
+        .as_str()
+        .ok_or_else(|| format!("build.json has no pack folder for {pack}"))?;
+    let p = get_packs_dir(repo, &cfg).join(folder).join("scenes.json");
+    let txt = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let all: Value = serde_json::from_str(&txt).map_err(|e| format!("{}: {e}", p.display()))?;
+    let stage = regex::Regex::new(r"_s\d+$").map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for s in all.as_array().ok_or("scenes.json is not a list")? {
+        let id = s["id"].as_str().unwrap_or_default().to_string();
+        let anims = s["anims"].as_array().cloned().unwrap_or_default();
+        let mut goes: Vec<String> = s["goes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(anims.iter().map(|a| &a["dest"]))
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
+        goes.dedup();
+        let mut pages: Vec<String> = anims
+            .iter()
+            .filter_map(|a| a["id"].as_str())
+            .map(|a| {
+                let a = a.trim_start_matches('_').to_lowercase();
+                stage.replace(&a, "").to_string()
+            })
+            .collect();
+        pages.sort();
+        pages.dedup();
+        out.push(GraphScene {
+            key: id.clone(),
+            name: s["name"].as_str().unwrap_or(&id).to_string(),
+            id,
+            goes,
+            pages,
+        });
+    }
+    // a scene the port restored from older OpenSex is on the Blender page but not in scenes.json: a box of its own
+    let named: std::collections::HashSet<String> =
+        out.iter().flat_map(|s| s.pages.iter().cloned()).collect();
+    for sc in crate::blender::list_workbench_scenes(repo, pack)? {
+        if !named.contains(&sc.scene) {
+            out.push(GraphScene {
+                id: sc.scene.clone(),
+                key: sc.scene.clone(),
+                name: format!("{} (restored, not in scenes.json)", sc.scene),
+                goes: Vec::new(),
+                pages: vec![sc.scene],
+            });
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod graph_tests {
+    /// every scene the Blender page lists is reachable from the graph: ticking a box can show any of them
+    #[test]
+    fn the_graph_names_the_blender_pages_scenes() {
+        let repo = crate::config::find_roots().expect("repo").port;
+        let g = super::scene_graph(&repo, "opensex").expect("graph");
+        assert!(
+            g.iter().map(|s| s.goes.len()).sum::<usize>() > 100,
+            "hardly any links"
+        );
+        let named: std::collections::HashSet<_> =
+            g.iter().flat_map(|s| s.pages.iter().cloned()).collect();
+        let page = crate::blender::list_workbench_scenes(&repo, "opensex").expect("page");
+        let missing: Vec<_> = page
+            .iter()
+            .filter(|s| !named.contains(&s.scene))
+            .map(|s| &s.scene)
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{} of {} not in the graph: {missing:?}",
+            missing.len(),
+            page.len()
+        );
+    }
+}
