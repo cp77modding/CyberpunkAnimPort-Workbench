@@ -70,6 +70,7 @@ export default function App() {
 
   // Step 3: Review & Retarget
   const [packId, setPackId] = useState('')
+  const [prTitle, setPrTitle] = useState('')
   // the Pack ID the last port ran under: Blender and Package work on it, whatever the box says now
   const [portedId, setPortedId] = useState('')
   const workId = portedId || packId
@@ -407,6 +408,19 @@ export default function App() {
         allBodies,
         applyBlender,
       })
+      activeJobIdRef.current = jobId
+      setPackageJob({ id: jobId, status: 'running', stage: 'Starting...' })
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  // OpenSex: cook into the opensex pack; with pr, also a pull request with before/after GIFs
+  async function finishOpenSex(pr) {
+    setLogs([])
+    setShowLogs(true)
+    try {
+      const jobId = await invoke('finish_opensex', { pr, title: prTitle })
       activeJobIdRef.current = jobId
       setPackageJob({ id: jobId, status: 'running', stage: 'Starting...' })
     } catch (e) {
@@ -1319,6 +1333,38 @@ export default function App() {
                   </>
                 )}
               </button>
+              {selectedPack?.format === 'opensex' && (
+                <div className="mt-3 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-2">
+                  <input
+                    value={prTitle}
+                    onChange={e => setPrTitle(e.target.value)}
+                    placeholder="Pull request title"
+                    className="w-full px-3 py-2 text-sm bg-zinc-950 border border-zinc-800 rounded-lg focus:outline-none focus:border-amber-500"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      disabled={packageJob?.status === 'running'}
+                      onClick={() => finishOpenSex(false)}
+                      className="flex-1 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-sm"
+                    >
+                      Update package locally
+                    </button>
+                    <button
+                      disabled={packageJob?.status === 'running'}
+                      onClick={() => finishOpenSex(true)}
+                      className="flex-1 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-sm"
+                    >
+                      Create PR (before/after GIFs)
+                    </button>
+                  </div>
+                  {packageJob?.result?.pr_url && (
+                    <p className="text-xs text-sky-300">Pull request: <code>{packageJob.result.pr_url}</code></p>
+                  )}
+                  {packageJob?.result?.local && (
+                    <p className="text-xs text-zinc-400">{packageJob.result.changed} file(s) changed in <code>{packageJob.result.folder}</code></p>
+                  )}
+                </div>
+              )}
             </div>
 
             {packageJob?.status === 'done' && packageJob.result && (

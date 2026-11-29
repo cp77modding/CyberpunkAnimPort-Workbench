@@ -1,7 +1,7 @@
 # Editing OpenSex's animations: Source, edit, then a PR or a local package
 
-Status: steps 1-5 built (Source, OpenSex in Packs and Select, Retarget into the opensex pack, the Blender page
-showing the ticked scenes). Step 6 (Update package locally, Create PR with before/after GIFs) is not built yet.
+Status: all six steps built (`opensex_finish.rs`). The "before" is `scene.before.blend`, copied when a stage is
+built, rendered by `compare.py --before`. Create PR has not been run against the real repo yet.
 OpenSex is recognised by `SKSE\Plugins\Devour\OpenSex.json`: OSex and Delta of Venus share its 0SA folders.
 
 ## What the user does

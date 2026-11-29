@@ -5,6 +5,7 @@ mod config;
 mod e2e;
 mod localcfg;
 mod opensex;
+mod opensex_finish;
 mod picks;
 mod pipeline;
 mod progress;
@@ -40,6 +41,22 @@ fn save_settings(
 #[tauri::command(async)]
 fn auto_detect_setup(state: State<'_, AppState>) -> Result<config::ToolSettings, String> {
     config::auto_detect_setup(&state.repo)
+}
+
+/// OpenSex's last step: the edited sets cooked into the opensex pack; with `pr`, a pull request of them too
+#[tauri::command]
+fn finish_opensex(
+    app: AppHandle,
+    state: State<AppState>,
+    pr: bool,
+    title: String,
+) -> Result<String, String> {
+    let title = if title.trim().is_empty() {
+        "OpenSex: animations edited in Blender".to_string()
+    } else {
+        title.trim().to_string()
+    };
+    opensex_finish::spawn(Some(app), state.repo.clone(), pr, title)
 }
 
 #[tauri::command]
@@ -277,6 +294,7 @@ fn main() {
             get_settings,
             save_settings,
             auto_detect_setup,
+            finish_opensex,
             get_source,
             set_source,
             list_packs,

@@ -1,0 +1,293 @@
+//! OpenSex's last step (docs/opensex-edit-flow.md): Update package locally, or that and a pull request in the
+//! animations repo (cp77modding/CyberpunkAnimations) with Skyrim | before | after GIFs of each edited stage.
+use crate::config::{base_env, find_python, load_config, resolve_rel, CREATE_NO_WINDOW};
+use crate::opensex::PACK;
+use crate::pipeline::{py_script, Job};
+use serde_json::{json, Value};
+use std::fs;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn git(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .envs(base_env())
+        .envs(env.iter().copied())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {} failed:\n{}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// the repo the opensex pack is in, and the pack's folder in it ("opensex")
+fn animations_repo(repo: &Path) -> Result<(PathBuf, String), String> {
+    let cfg = load_config(repo)?;
+    // "pack" is a folder name under "packs"
+    let pack = crate::config::get_packs_dir(repo, &cfg).join(
+        cfg["sources"][PACK]["pack"]
+            .as_str()
+            .ok_or("build.json has no opensex pack folder")?,
+    );
+    let top = PathBuf::from(git(&pack, &["rev-parse", "--show-toplevel"], &[])?.trim());
+    let rel = pack
+        .canonicalize()
+        .ok()
+        .and_then(|p| {
+            p.strip_prefix(top.canonicalize().ok()?)
+                .ok()
+                .map(Path::to_path_buf)
+        })
+        .ok_or_else(|| format!("{} is not inside {}", pack.display(), top.display()))?
+        .to_string_lossy()
+        .replace('\\', "/");
+    Ok((top, rel))
+}
+
+/// the pack's files that differ from the repo's last commit: (path from the repo root, deleted)
+pub(crate) fn changed_files(top: &Path, rel: &str) -> Result<Vec<(String, bool)>, String> {
+    let out = git(
+        top,
+        &["status", "--porcelain", "-uall", "-z", "--", rel],
+        &[],
+    )?;
+    Ok(out
+        .split('\0')
+        .filter(|l| l.len() > 3)
+        .map(|l| (l[3..].to_string(), l[..2].contains('D')))
+        .collect())
+}
+
+/// the stages edited in Blender (sent back now or before): (scene folder, stage, scene)
+fn edited_stages(repo: &Path) -> Result<Vec<(String, String, String)>, String> {
+    let mut out = Vec::new();
+    for sc in crate::blender::list_workbench_scenes(repo, PACK)? {
+        for st in &sc.stages {
+            for v in st.variants.values().filter(|v| v.applied || v.needs_apply) {
+                out.push((v.dir.clone(), st.stage.clone(), sc.scene.clone()));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// owner/name of a GitHub remote URL (https or ssh)
+pub(crate) fn slug_of(remote: &str) -> Option<String> {
+    let r = remote.trim().trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = r.rsplit(['/', ':']);
+    let name = parts.next().filter(|s| !s.is_empty())?;
+    let owner = parts.next().filter(|s| !s.is_empty())?;
+    Some(format!("{owner}/{name}"))
+}
+
+pub fn spawn(
+    app: Option<tauri::AppHandle>,
+    repo: PathBuf,
+    pr: bool,
+    title: String,
+) -> Result<String, String> {
+    let slot = crate::pipeline::JobSlot::take()?;
+    let job = Job::new(app, "osx", "package");
+    let id = job.id();
+    std::thread::spawn(move || {
+        let _slot = slot;
+        let res = finish(&job, &repo, pr, &title);
+        job.finish(res, "Complete");
+    });
+    Ok(id)
+}
+
+pub(crate) fn finish(job: &Job, repo: &Path, pr: bool, title: &str) -> Result<Value, String> {
+    let py = find_python();
+    let rt = repo.join("tools").join("retarget");
+    let cfg = load_config(repo)?;
+    let run = resolve_rel(repo, cfg["sources"][PACK]["run"].as_str().unwrap_or(""));
+    let sets = run.join("app_sets.txt");
+    if !sets.is_file() {
+        return Err("Retarget the OpenSex scenes first.".into());
+    }
+    crate::pipeline::apply_blender_edits(job, repo, PACK)?;
+    // rendered before the cook: a rebuilt glb would make the stage rebuild over its "before" copy
+    let mut gifs = Vec::new();
+    if pr {
+        let st = "Rendering before / after GIFs";
+        job.stage(st);
+        for (dir, stage, scene) in edited_stages(repo)? {
+            job.log(st, &format!("{scene} {stage}..."));
+            let args = ["--dir", &dir, "--stage", &stage, "--before"].map(String::from);
+            let out = crate::blender::handoff_py(repo, "compare.py", &args)?;
+            let gif = out
+                .lines()
+                .rev()
+                .find_map(|l| l.strip_prefix("gif "))
+                .ok_or_else(|| format!("compare.py made no GIF for {scene} {stage}:\n{out}"))?;
+            gifs.push((scene, stage, PathBuf::from(gif.trim())));
+        }
+        if gifs.is_empty() {
+            return Err("No stage was edited in Blender: there is nothing to send.".into());
+        }
+    }
+    let only = sets.to_string_lossy().to_string();
+    for (st, step) in [
+        ("Updating GLBs (keeping Blender edits)", "glbs"),
+        ("Cooking .anims", "cook"),
+        ("The big, fat and massive bodies", "bodies"),
+        ("Packing the opensex archive", "pack"),
+    ] {
+        job.stage(st);
+        let args = vec![
+            py_script(&rt, "skyrim_port.py"),
+            step.into(),
+            "--source".into(),
+            PACK.into(),
+            "--sets".into(),
+            only.clone(),
+        ];
+        job.run(st, &py, &args, repo, &[], true)?;
+    }
+    let (top, rel) = animations_repo(repo)?;
+    let changed = changed_files(&top, &rel)?;
+    if !pr {
+        return Ok(
+            json!({ "pack_id": PACK, "local": true, "changed": changed.len(),
+                          "folder": top.join(&rel).to_string_lossy() }),
+        );
+    }
+    if changed.is_empty() {
+        return Err("The opensex pack did not change: there is nothing to send.".into());
+    }
+    let url = make_pr(job, &top, &changed, &gifs, title)?;
+    Ok(json!({ "pack_id": PACK, "pr_url": url, "changed": changed.len() }))
+}
+
+/// a branch with the changed files and the GIFs, made in a worktree of its own (the user's checkout keeps the local
+/// update and its branch), pushed, and a pull request opened on it
+fn make_pr(
+    job: &Job,
+    top: &Path,
+    changed: &[(String, bool)],
+    gifs: &[(String, String, PathBuf)],
+    title: &str,
+) -> Result<String, String> {
+    let st = "Creating the pull request";
+    job.stage(st);
+    let head = git(top, &["ls-remote", "--symref", "origin", "HEAD"], &[])?;
+    let base = head
+        .lines()
+        .find_map(|l| l.strip_prefix("ref: refs/heads/"))
+        .and_then(|l| l.split_whitespace().next())
+        .ok_or("could not tell the animations repo's default branch")?
+        .to_string();
+    let slug = slug_of(&git(top, &["remote", "get-url", "origin"], &[])?)
+        .ok_or("the animations repo's origin is not a GitHub URL")?;
+    git(top, &["fetch", "-q", "origin", &base], &[])?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let branch = format!("opensex-edit-{stamp}");
+    let wt = std::env::temp_dir().join(format!("ncn_pr_{stamp}"));
+    let wts = wt.to_string_lossy().to_string();
+    // LFS files stay pointers in the worktree: only the changed ones are copied in whole
+    let skip = [("GIT_LFS_SKIP_SMUDGE", "1")];
+    let from = format!("origin/{base}");
+    git(
+        top,
+        &["worktree", "add", "-q", "-b", &branch, &wts, &from],
+        &skip,
+    )?;
+    let res = (|| -> Result<String, String> {
+        for (path, deleted) in changed {
+            let dst = wt.join(path);
+            if *deleted {
+                let _ = fs::remove_file(&dst);
+                continue;
+            }
+            if let Some(p) = dst.parent() {
+                fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            }
+            fs::copy(top.join(path), &dst).map_err(|e| format!("{path}: {e}"))?;
+        }
+        let media = format!("pr-media/{branch}");
+        fs::create_dir_all(wt.join(&media)).map_err(|e| e.to_string())?;
+        let mut body = format!(
+            "{title}\n\nEdited in Blender with CyberpunkAnimPort-Workbench. \
+             Each GIF: Skyrim | before | after, side and front.\n\n"
+        );
+        for (scene, stage, gif) in gifs {
+            let name = format!("{scene}_{stage}.gif");
+            fs::copy(gif, wt.join(&media).join(&name)).map_err(|e| e.to_string())?;
+            body += &format!(
+                "### {scene} {stage}\n![{scene} {stage}](https://github.com/{slug}/raw/{branch}/{media}/{name})\n\n"
+            );
+        }
+        git(&wt, &["add", "-A"], &skip)?;
+        git(&wt, &["commit", "-q", "-m", title], &skip)?;
+        job.log(st, &format!("Pushing {branch} to {slug}..."));
+        git(&wt, &["push", "-q", "-u", "origin", &branch], &skip)?;
+        let out = Command::new("gh")
+            .args([
+                "pr", "create", "--repo", &slug, "--base", &base, "--head", &branch, "--title",
+                title, "--body", &body,
+            ])
+            .current_dir(&wt)
+            .envs(base_env())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("gh (GitHub CLI) is not installed: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "gh pr create failed (the branch {branch} is pushed):\n{}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        job.log(st, &format!("Pull request: {url}"));
+        Ok(url)
+    })();
+    if let Err(e) = git(top, &["worktree", "remove", "--force", &wts], &[]) {
+        job.log(
+            st,
+            &format!("WARNING: the worktree {wts} was not removed: {e}"),
+        );
+    }
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_remote_names_its_repo() {
+        for r in [
+            "https://github.com/cp77modding/CyberpunkAnimations.git",
+            "https://github.com/cp77modding/CyberpunkAnimations/",
+            "git@github.com:cp77modding/CyberpunkAnimations.git",
+        ] {
+            assert_eq!(
+                super::slug_of(r).as_deref(),
+                Some("cp77modding/CyberpunkAnimations"),
+                "{r}"
+            );
+        }
+        assert_eq!(super::slug_of("nothing"), None);
+    }
+
+    /// the pack's changed files, as the PR copies them: the user's real animations repo, read only
+    #[test]
+    fn the_pack_lists_its_changed_files() {
+        let repo = crate::config::find_roots().expect("repo").port;
+        let (top, rel) = super::animations_repo(&repo).expect("animations repo");
+        assert_eq!(rel, "opensex");
+        for (p, _) in super::changed_files(&top, &rel).expect("status") {
+            assert!(p.starts_with("opensex/"), "{p} is outside the pack");
+        }
+    }
+}

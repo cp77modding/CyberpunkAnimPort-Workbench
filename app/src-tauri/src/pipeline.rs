@@ -100,6 +100,19 @@ impl Job {
             kind,
         }
     }
+
+    /// a job whose lines go to the window (None: to stdout)
+    pub(crate) fn new(app: Option<AppHandle>, prefix: &str, kind: &'static str) -> Job {
+        Job {
+            app,
+            id: new_job_id(prefix),
+            kind,
+        }
+    }
+
+    pub(crate) fn id(&self) -> String {
+        self.id.clone()
+    }
 }
 
 impl Job {
@@ -204,7 +217,7 @@ impl Job {
         Ok(code)
     }
 
-    fn finish(&self, res: Result<Value, String>, done_stage: &str) {
+    pub(crate) fn finish(&self, res: Result<Value, String>, done_stage: &str) {
         match res {
             Ok(v) => self.send("done", done_stage, None, Some(v), None),
             Err(e) => {
@@ -674,6 +687,38 @@ pub fn run_retarget(
     }
 }
 
+/// every stage saved in Blender since it was built or sent, sent back into the port; the scenes they were in
+pub(crate) fn apply_blender_edits(
+    job: &Job,
+    repo: &Path,
+    pack_id: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let st = "Using your saved Blender edits";
+    job.stage(st);
+    let mut sent = Vec::new();
+    for sc in list_workbench_scenes(repo, pack_id)? {
+        for stg in &sc.stages {
+            for (key, _) in stg.variants.iter().filter(|(_, v)| v.needs_apply) {
+                let (male, female) = key.split_once('/').unwrap_or(("default", "default"));
+                job.log(
+                    st,
+                    &format!("Sending back {} {} ({key} bodies)...", sc.scene, stg.stage),
+                );
+                let r =
+                    inspect_stage_edits(repo, pack_id, &sc.scene, &stg.stage, male, female, true)?;
+                for ln in r.summary_lines {
+                    job.log(st, &format!("  {ln}"));
+                }
+                sent.push((sc.scene.clone(), stg.stage.clone()));
+            }
+        }
+    }
+    if sent.is_empty() {
+        job.log(st, "No pending Blender edits to apply.");
+    }
+    Ok(sent)
+}
+
 pub struct PackageArgs {
     pub pack_id: String,
     pub display_name: String,
@@ -717,35 +762,7 @@ pub fn spawn_package(app: AppHandle, repo: PathBuf, a: PackageArgs) -> Result<St
             };
 
             if a.apply_blender {
-                let st = "Using your saved Blender edits";
-                job.stage(st);
-                let mut applied_any = false;
-                for sc in list_workbench_scenes(&repo, &pack_id)? {
-                    for stg in &sc.stages {
-                        for (key, v) in stg.variants.iter().filter(|(_, v)| v.needs_apply) {
-                            let (male, female) =
-                                key.split_once('/').unwrap_or(("default", "default"));
-                            job.log(
-                                st,
-                                &format!(
-                                    "Sending back {} {} ({key} bodies)...",
-                                    sc.scene, stg.stage
-                                ),
-                            );
-                            let r = inspect_stage_edits(
-                                &repo, &pack_id, &sc.scene, &stg.stage, male, female, true,
-                            )?;
-                            for ln in r.summary_lines {
-                                job.log(st, &format!("  {ln}"));
-                            }
-                            applied_any = true;
-                            debug_assert!(v.has_blend);
-                        }
-                    }
-                }
-                if !applied_any {
-                    job.log(st, "No pending Blender edits to apply.");
-                }
+                apply_blender_edits(&job, &repo, &pack_id)?;
             }
 
             let st3 = "Stage 3: Updating GLBs (keeping Blender edits)";

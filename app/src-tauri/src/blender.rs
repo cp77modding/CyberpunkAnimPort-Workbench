@@ -201,7 +201,7 @@ fn env_for(repo: &Path) -> Result<HashMap<String, String>, String> {
 }
 
 /// python <handoff>\<script> args..., its stdout; a failure carries both outputs
-fn handoff_py(repo: &Path, script: &str, args: &[String]) -> Result<String, String> {
+pub(crate) fn handoff_py(repo: &Path, script: &str, args: &[String]) -> Result<String, String> {
     let h = handoff_dir()?;
     let out = Command::new(find_python())
         .arg(h.join(script))
