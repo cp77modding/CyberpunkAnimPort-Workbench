@@ -292,6 +292,9 @@ fn slal_counts(j: &Value) -> (usize, usize) {
     n
 }
 
+/// where OpenSex keeps its scene XML (the port's skyrim_scenes.SCENE_ROOT)
+pub const OPENSEX_SCENES: &str = r"meshes\0SA\mod\0Sex\scene";
+
 /// a mod's own folder, not a folder of mods: a mod manager writes meta.ini into each mod, and a pack keeps its
 /// scenes at these places (only the top is looked at: a mods folder holds them one level down)
 fn is_one_pack(dir: &Path) -> bool {
@@ -336,6 +339,23 @@ pub fn scan_packs(repo: &Path) -> Result<Vec<PackInfo>, String> {
                 })
             };
 
+        // OpenSex: 0SA scene XML; the pack is the port's built-in opensex source (docs/opensex-edit-flow.md)
+        // OpenSex's own marker: OSex and Delta of Venus keep the same 0SA folders and are not OpenSex
+        let osx = root.join(OPENSEX_SCENES);
+        if osx.is_dir() && root.join(r"SKSE\Plugins\Devour\OpenSex.json").is_file() {
+            let n = WalkDir::new(&osx)
+                .into_iter()
+                .filter_map(Result::ok)
+                .filter(|f| {
+                    f.file_type().is_file()
+                        && f.path()
+                            .extension()
+                            .is_some_and(|x| x.eq_ignore_ascii_case("xml"))
+                })
+                .count();
+            pack("opensex", guess_author(&mod_name, "VersuchDrei"), (n, n));
+            continue;
+        }
         if let Some(sdir) = find_ostim_scenes_dir(&root) {
             let mut n = (0, 0);
             for f in WalkDir::new(&sdir).into_iter().filter_map(Result::ok) {
@@ -577,10 +597,9 @@ pub fn scan_pack_scenes(repo: &Path, pack_path: &str, fmt: &str) -> Result<Vec<S
     if !root.is_dir() {
         return Err(format!("Pack folder not found: {pack_path}"));
     }
-    let fmt = if fmt == "ostimng" {
-        "ostimng"
-    } else {
-        "sexlab"
+    let fmt = match fmt {
+        "ostimng" | "opensex" => fmt,
+        _ => "sexlab",
     };
     let rt = repo.join("tools").join("retarget");
     let py = find_python();

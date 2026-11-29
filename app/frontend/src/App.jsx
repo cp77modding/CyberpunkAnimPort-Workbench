@@ -218,7 +218,8 @@ export default function App() {
     setWorkbenchScenes([])
     setMaleBodies({})
     setFemaleBodies({})
-    const defaultId = slugify(pack.name.replace(/for ostim standalone/i, ''))
+    // OpenSex is the port's own pack: always ported into "opensex"
+    const defaultId = pack.format === 'opensex' ? 'opensex' : slugify(pack.name.replace(/for ostim standalone/i, ''))
     setPackId(defaultId)
     setDisplayName(pack.name)
     setStep(2)
@@ -946,6 +947,8 @@ export default function App() {
                 <label className="block text-xs text-zinc-400 mb-1">Output Pack ID (letters, digits, _)</label>
                 <input
                   value={packId}
+                  readOnly={selectedPack?.format === 'opensex'}
+                  title={selectedPack?.format === 'opensex' ? "OpenSex's scenes go into the mod's own opensex pack" : undefined}
                   onChange={e => setPackId(slugify(e.target.value))}
                   className="w-full px-3 py-2 text-sm font-mono bg-zinc-950 border border-zinc-800 rounded-lg focus:outline-none focus:border-amber-500"
                 />

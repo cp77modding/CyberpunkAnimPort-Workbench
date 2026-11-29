@@ -261,10 +261,17 @@ pub fn base_env() -> HashMap<String, String> {
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let dotnet = PathBuf::from(profile).join(".dotnet");
         if dotnet.is_dir() {
-            let cur = env.get("PATH").cloned().unwrap_or_default();
+            // Windows names it Path outside a Unix shell: a second "PATH" key holding only .dotnet replaced it
+            // for every child (git not found by the OpenSex reader)
+            let key = env
+                .keys()
+                .find(|k| k.eq_ignore_ascii_case("PATH"))
+                .cloned()
+                .unwrap_or_else(|| "PATH".into());
+            let cur = env.get(&key).cloned().unwrap_or_default();
             let dn = dotnet.to_string_lossy().to_string();
             if !cur.to_lowercase().contains(&dn.to_lowercase()) {
-                env.insert("PATH".into(), format!("{dn};{cur}"));
+                env.insert(key, format!("{dn};{cur}"));
             }
         }
     }
@@ -415,4 +422,22 @@ pub fn check_health(repo: &Path) -> Result<HealthInfo, String> {
         game: get_tool_str(&cfg, "game"),
         checks,
     })
+}
+
+#[cfg(test)]
+mod path_tests {
+    /// the app started from Explorer has Path, not PATH: the children must still find git and python
+    #[test]
+    fn the_childrens_path_keeps_the_users() {
+        let env = super::base_env();
+        let keys: Vec<_> = env
+            .keys()
+            .filter(|k| k.eq_ignore_ascii_case("PATH"))
+            .collect();
+        assert_eq!(keys.len(), 1, "two PATH keys: {keys:?}");
+        let p = env[keys[0]].to_lowercase();
+        let mine = std::env::var("PATH").unwrap_or_default().to_lowercase();
+        let first = mine.split(';').find(|s| !s.is_empty()).unwrap_or("");
+        assert!(p.contains(first), "the user's PATH was dropped: {p}");
+    }
 }

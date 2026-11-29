@@ -134,16 +134,16 @@ impl Job {
         }
     }
 
-    fn log(&self, stage: &str, line: &str) {
+    pub(crate) fn log(&self, stage: &str, line: &str) {
         self.send("running", stage, Some(line.into()), None, None);
     }
 
-    fn stage(&self, stage: &str) {
+    pub(crate) fn stage(&self, stage: &str) {
         self.send("running", stage, None, None, None);
     }
 
     /// run a program, its output lines into the log; with `check`, a non-zero exit is an error
-    fn run(
+    pub(crate) fn run(
         &self,
         stage: &str,
         program: &str,
@@ -215,7 +215,7 @@ impl Job {
     }
 }
 
-fn py_script(dir: &Path, name: &str) -> String {
+pub(crate) fn py_script(dir: &Path, name: &str) -> String {
     dir.join(name).to_string_lossy().to_string()
 }
 
@@ -486,7 +486,7 @@ fn has_files(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn python_has(py: &str, module: &str) -> bool {
+pub(crate) fn python_has(py: &str, module: &str) -> bool {
     Command::new(py)
         .args(["-c", &format!("import {module}")])
         .creation_flags(CREATE_NO_WINDOW)
@@ -538,6 +538,15 @@ pub fn run_retarget(
     scene_rel_files: Vec<String>,
     scene_ids: Vec<String>,
 ) -> Result<Value, String> {
+    // OpenSex is the port's own pack: ported into it, whatever the Pack ID box says
+    if fmt == "opensex" {
+        let anims: Vec<String> = crate::scanner::scan_pack_scenes(&repo, &pack_path, &fmt)?
+            .into_iter()
+            .filter(|s| scene_ids.contains(&s.id))
+            .flat_map(|s| s.stages.into_iter().map(|st| st.animation))
+            .collect();
+        return crate::opensex::run(job, repo, pack_path, anims, scene_rel_files, scene_ids);
+    }
     {
         {
             let cfg = load_config(&repo)?;

@@ -39,6 +39,24 @@ if fmt == "ostimng":
                         "speed": a.get("playbackSpeed", 1.0),
                         "clips": ["%s_%d" % (a["animation"], k) for k in range(max(n, 1))]}
                        for i, a in enumerate(s["anims"])]})
+elif fmt == "opensex":
+    import skyrim_scenes as r
+    base = os.path.join(root, r.SCENE_ROOT)
+    files = sorted(os.path.join(d, f) for d, _, fs in os.walk(base) for f in fs if f.lower().endswith(".xml"))
+    for p in files:
+        rel = os.path.relpath(p, root).replace(os.sep, "/")
+        try:
+            s = r.read_scene(p, root)
+        except Exception as e:                        # one file the reader cannot take: listed as broken
+            out["scenes"].append({"id": os.path.basename(p)[:-4], "file": rel, "error": "%s: %s" % (type(e).__name__, e)})
+            continue
+        n = max(len(s["actors"]), 1)
+        out["scenes"].append({
+            "id": s["id"] or os.path.basename(p)[:-4], "file": rel, "name": s.get("name") or s["id"],
+            "tags": s.get("tags") or [], "furniture": "", "sexes": [a.get("sex") or "" for a in s["actors"]],
+            "goes": s.get("goes") or [],
+            "stages": [{"stage": a["id"].lstrip("_"), "animation": a["id"], "speed": a.get("speed", 1.0),
+                        "clips": ["%s_%d" % (a["id"], k) for k in range(n)]} for a in s["anims"] if a.get("id")]})
 else:
     import skyrim_scenes_slal as r
     for s in r.read_scenes(root):

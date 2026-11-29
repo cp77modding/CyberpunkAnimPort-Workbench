@@ -242,3 +242,41 @@ fn e2e_ostim_scene_ports_and_opens() {
         "e2e_ostim",
     );
 }
+
+/// an OpenSex scene ticked from an OpenSex folder is ported into the built-in opensex pack, only its own sets
+#[test]
+#[ignore = "end to end: runs the port, minutes"]
+fn e2e_opensex_scene_ports_into_the_opensex_pack() {
+    let repo = config::find_roots().expect("repo root").port;
+    let cfg = config::load_config(&repo).expect("config");
+    let root = cfg["sources"]["opensex"]["input"]
+        .as_str()
+        .expect("opensex input")
+        .to_string();
+    let scene = "OpS|Kne!LyB|Sx|MissionaryHugKiss";
+    let list = scanner::scan_pack_scenes(&repo, &root, "opensex").expect("scene list");
+    let s = list
+        .iter()
+        .find(|s| s.id == scene)
+        .expect("the scene is listed");
+    assert!(s.why_not.is_empty(), "greyed out: {}", s.why_not);
+    let _slot = pipeline::JobSlot::take().expect("no other job");
+    let done = pipeline::run_retarget(
+        &pipeline::Job::headless("retarget"),
+        repo.clone(),
+        "typed_id_is_ignored".into(),
+        root.clone(),
+        "opensex".into(),
+        s.rel_files.clone(),
+        vec![scene.into()],
+    );
+    assert!(done.is_ok(), "the port failed: {:?}", done.err());
+    assert_eq!(done.unwrap()["pack_id"], "opensex");
+    let held = crate::picks::held(&repo, "opensex", &root).expect("held");
+    assert_eq!(held, [scene]);
+    // the Blender page: the ticked scene only, not OpenSex's other 300
+    let page = blender::list_workbench_scenes(&repo, "opensex").expect("the Blender page");
+    let shown: Vec<_> = page.iter().map(|s| s.scene.as_str()).collect();
+    assert_eq!(shown, ["sx-missionaryhugkiss"]);
+    assert!(page[0].error.is_none(), "{:?}", page[0].error);
+}
