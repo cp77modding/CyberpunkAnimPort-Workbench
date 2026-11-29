@@ -1,6 +1,6 @@
 //! The Skyrim packs in the user's mods folder, and one pack's scenes. The pack cards are counted here; the scene
 //! list comes from the port's own readers (scene_list.py), so it shows what a retarget builds.
-use crate::config::{base_env, find_python, get_tool_str, load_config, CREATE_NO_WINDOW};
+use crate::config::{base_env, find_python, CREATE_NO_WINDOW};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
@@ -292,21 +292,37 @@ fn slal_counts(j: &Value) -> (usize, usize) {
     n
 }
 
+/// a mod's own folder, not a folder of mods: a mod manager writes meta.ini into each mod, and a pack keeps its
+/// scenes at these places (only the top is looked at: a mods folder holds them one level down)
+fn is_one_pack(dir: &Path) -> bool {
+    dir.join("meta.ini").is_file()
+        || dir.join(r"SKSE\Plugins\OStim\scenes").is_dir()
+        || dir.join("SLAnims").is_dir()
+        || dir.join(r"SKSE\SexLab").is_dir()
+}
+
 pub fn scan_packs(repo: &Path) -> Result<Vec<PackInfo>, String> {
-    let cfg = load_config(repo)?;
-    let mods_raw = get_tool_str(&cfg, "skyrim_mods");
-    let mods_dir = Path::new(&mods_raw);
+    let mods_dir = crate::source::packs_dir(repo)?;
     if !mods_dir.is_dir() {
         return Ok(Vec::new());
     }
     let mut packs = Vec::new();
-    let entries = fs::read_dir(mods_dir).map_err(|e| format!("Failed reading skyrim_mods: {e}"))?;
-    for entry in entries.filter_map(Result::ok) {
-        let root = entry.path();
-        if !root.is_dir() {
-            continue;
-        }
-        let mod_name = entry.file_name().to_string_lossy().to_string();
+    // the source is one pack (a mod's own repo), or a folder of them (a mod manager's mods folder)
+    let roots: Vec<PathBuf> = if is_one_pack(&mods_dir) {
+        vec![mods_dir.clone()]
+    } else {
+        fs::read_dir(&mods_dir)
+            .map_err(|e| format!("Failed reading {}: {e}", mods_dir.display()))?
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect()
+    };
+    for root in roots {
+        let mod_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
         let mut pack =
             |format: &str, author: String, (scene_count, stage_count): (usize, usize)| {
                 packs.push(PackInfo {

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 
 const STEPS = [
+  { id: 0, label: 'Source' },
   { id: 1, label: 'Packs' },
   { id: 2, label: 'Select Animations' },
   { id: 3, label: 'Review & Retarget' },
@@ -44,7 +45,9 @@ function slugify(str) {
 }
 
 export default function App() {
-  const [step, setStep] = useState(1)
+  const [step, setStep] = useState(0)
+  const [source, setSource] = useState({ kind: 'local', url: '', path: '' })
+  const [sourceBusy, setSourceBusy] = useState(false)
   const [health, setHealth] = useState(null)
   // the last error, shown in a banner until closed (an alert() lost long messages and blocked the window)
   const [errorMsg, setErrorMsg] = useState('')
@@ -118,6 +121,10 @@ export default function App() {
   const activeJobIdRef = useRef(null)
 
   useEffect(() => {
+    invoke('get_source').then(setSource).catch(fail)
+  }, [])
+
+  useEffect(() => {
     invoke('get_health')
       .then(h => {
         setHealth(h)
@@ -170,6 +177,21 @@ export default function App() {
       logEndRef.current.scrollIntoView({ behavior: 'smooth' })
     }
   }, [logs, showLogs])
+
+  async function useSource() {
+    setSourceBusy(true)
+    try {
+      await invoke('set_source', { src: source })
+      setPacks([])
+      setSelectedPack(null)
+      await loadPacks()
+      setStep(1)
+    } catch (e) {
+      fail(e)
+    } finally {
+      setSourceBusy(false)
+    }
+  }
 
   async function loadPacks() {
     setLoadingPacks(true)
@@ -489,7 +511,7 @@ export default function App() {
             const active = step === st.id
             const done = step > st.id
             const canClick =
-              st.id === 1 ||
+              st.id <= 1 ||
               (st.id === 2 && selectedPack) ||
               (st.id === 3 && selectedSceneList.length > 0) ||
               ((st.id === 4 || st.id === 5) && retargetJob?.status === 'done')
@@ -512,7 +534,7 @@ export default function App() {
                   }`}
                 >
                   <span className="w-4 h-4 rounded-full bg-black/20 flex items-center justify-center text-[10px]">
-                    {done ? '✓' : st.id}
+                    {done ? '✓' : i + 1}
                   </span>
                   {st.label}
                 </button>
@@ -534,6 +556,52 @@ export default function App() {
             </button>
           </div>
         )}
+        {/* STEP 0: SOURCE */}
+        {step === 0 && (
+          <div className="space-y-4 max-w-2xl">
+            <div>
+              <h2 className="text-lg font-semibold">Where are the Skyrim animations?</h2>
+              <p className="text-xs text-zinc-400">The Packs screen lists the packs this source holds.</p>
+            </div>
+            {[
+              ['git', 'Git repository', 'Downloaded into the work folder, and updated each time you press Use.'],
+              ['local', 'Local folder', "A mod manager's mods folder, or one pack's own folder."],
+            ].map(([kind, label, note]) => (
+              <label
+                key={kind}
+                className={`block p-4 rounded-xl border cursor-pointer ${
+                  source.kind === kind ? 'border-amber-500 bg-zinc-900' : 'border-zinc-800 bg-zinc-900/40 hover:border-zinc-700'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <input type="radio" checked={source.kind === kind} onChange={() => setSource(s => ({ ...s, kind }))} />
+                  <span className="font-medium text-sm">{label}</span>
+                </div>
+                <p className="text-xs text-zinc-500 mt-1 ml-5">{note}</p>
+                {source.kind === kind && (
+                  <input
+                    value={kind === 'git' ? source.url : source.path}
+                    onChange={e => {
+                      const v = e.target.value
+                      setSource(s => (kind === 'git' ? { ...s, url: v } : { ...s, path: v }))
+                    }}
+                    placeholder={kind === 'git' ? 'https://github.com/VersuchDrei/OpenSex.git' : 'D:\mods\...'}
+                    className="mt-3 w-full px-3 py-1.5 text-sm font-mono bg-zinc-950 border border-zinc-700 rounded-lg focus:outline-none focus:border-amber-500"
+                  />
+                )}
+              </label>
+            ))}
+            <button
+              disabled={sourceBusy}
+              onClick={useSource}
+              className="px-4 py-2 text-sm font-semibold rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 flex items-center gap-2"
+            >
+              {sourceBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
+              {sourceBusy ? (source.kind === 'git' ? 'Downloading…' : 'Reading…') : 'Use this source'}
+            </button>
+          </div>
+        )}
+
         {/* STEP 1: PACKS */}
         {step === 1 && (
           <div className="space-y-4">
@@ -541,7 +609,7 @@ export default function App() {
               <div>
                 <h2 className="text-lg font-semibold">1. Select a Skyrim Animation Pack</h2>
                 <p className="text-xs text-zinc-400">
-                  Scanned from <code className="text-zinc-300">{health?.skyrim_mods || 'MO2 mods'}</code>
+                  Scanned from <code className="text-zinc-300">{source.kind === 'git' ? source.url : source.path}</code>
                 </p>
               </div>
               <div className="flex items-center gap-2">

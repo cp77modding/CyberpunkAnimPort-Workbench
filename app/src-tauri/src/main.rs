@@ -8,6 +8,7 @@ mod picks;
 mod pipeline;
 mod progress;
 mod scanner;
+mod source;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -38,6 +39,27 @@ fn save_settings(
 #[tauri::command(async)]
 fn auto_detect_setup(state: State<'_, AppState>) -> Result<config::ToolSettings, String> {
     config::auto_detect_setup(&state.repo)
+}
+
+#[tauri::command]
+fn get_source(state: State<AppState>) -> Result<source::Source, String> {
+    source::get(&state.repo)
+}
+
+/// save the source; a Git one is cloned or updated now. Returns the folder the Packs screen will read
+#[tauri::command(async)]
+fn set_source(state: State<'_, AppState>, src: source::Source) -> Result<String, String> {
+    if src.kind == "local" && !std::path::Path::new(src.path.trim()).is_dir() {
+        return Err(format!("{} is not a folder", src.path));
+    }
+    if src.kind == "git" {
+        let _slot = pipeline::JobSlot::take()?;
+        source::sync(&state.repo, &src.url)?;
+    }
+    source::save(&state.repo, &src)?;
+    Ok(source::packs_dir(&state.repo)?
+        .to_string_lossy()
+        .to_string())
 }
 
 #[tauri::command(async)]
@@ -254,6 +276,8 @@ fn main() {
             get_settings,
             save_settings,
             auto_detect_setup,
+            get_source,
+            set_source,
             list_packs,
             list_pack_scenes,
             find_progress,
