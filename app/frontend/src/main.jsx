@@ -12,6 +12,8 @@ async function mockBackend() {
     transformCallback: () => 0,
     invoke: async (cmd, args) => {
       console.log('[mock] invoke', cmd, JSON.stringify(args || {}))
+      // ?mock&slow: each answer takes as long as the real one can, to see the waiting states
+      if (location.search.includes('slow')) await new Promise(r => setTimeout(r, 2000))
       if (cmd in data) return data[cmd]
       if (cmd === 'set_source') return ''
       return null

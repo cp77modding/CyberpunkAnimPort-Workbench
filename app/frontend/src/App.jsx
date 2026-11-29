@@ -73,6 +73,7 @@ export default function App() {
   const [prTitle, setPrTitle] = useState('')
   const [editPacks, setEditPacks] = useState([])
   const [ourGraph, setOurGraph] = useState([])
+  const [openingPack, setOpeningPack] = useState('')
   const [ourPicked, setOurPicked] = useState(new Set())
   // the Blender page's scene names to show (our pack's ticked scenes); null shows all
   const [blenderOnly, setBlenderOnly] = useState(null)
@@ -223,13 +224,16 @@ export default function App() {
     setPackageJob(null)
     setOurPicked(new Set())
     setBlenderOnly(null)
+    setOpeningPack(p.id)
     try {
       setOurGraph((await invoke('pack_scene_graph', { pack: p.id })) || [])
+      setStep(2)
+      await loadWorkbench(p.id)
     } catch (e) {
       fail(e)
+    } finally {
+      setOpeningPack('')
     }
-    setStep(2)
-    await loadWorkbench(p.id)
   }
 
   async function openPack(pack) {
@@ -664,11 +668,15 @@ export default function App() {
             {editPacks.map(p => (
               <button
                 key={p.id}
-                disabled={!p.run_ready}
+                disabled={!p.run_ready || !!openingPack}
                 onClick={() => openOurPack(p)}
                 className="w-full text-left p-4 rounded-xl border border-zinc-800 bg-zinc-900/40 hover:border-amber-500 disabled:opacity-50"
               >
-                <div className="font-medium text-sm">{p.id}</div>
+                <div className="font-medium text-sm flex items-center gap-2">
+                  {openingPack === p.id && <Loader2 className="w-4 h-4 animate-spin text-amber-400" />}
+                  {p.id}
+                  {openingPack === p.id && <span className="text-xs text-zinc-400 font-normal">Reading its scenes…</span>}
+                </div>
                 <div className="text-xs text-zinc-500 mt-1 font-mono">{p.path}</div>
                 <div className="text-xs text-zinc-400 mt-1">
                   {p.glbs} animation files
