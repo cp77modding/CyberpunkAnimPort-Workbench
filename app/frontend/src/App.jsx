@@ -92,6 +92,7 @@ export default function App() {
   const [femaleBodies, setFemaleBodies] = useState({})
   // the stage a Blender call runs for; while set, every stage's buttons wait (the app runs one call at a time)
   const [busyStage, setBusyStage] = useState('')
+  const [gifSecs, setGifSecs] = useState(0)
 
   // Step 5: Package
   const [version, setVersion] = useState('0.1.0')
@@ -340,7 +341,9 @@ export default function App() {
 
   async function compareGif(sceneKey, stage) {
     const key = `${sceneKey}:${stage}`
-    setBusyStage(key)
+    setBusyStage(`${key}|gif`)
+    setGifSecs(0)
+    const tick = setInterval(() => setGifSecs(s => s + 1), 1000)
     try {
       await invoke('compare_gif', {
         packId: workId, scene: sceneKey, stage,
@@ -350,6 +353,7 @@ export default function App() {
     } catch (e) {
       fail(e)
     } finally {
+      clearInterval(tick)
       setBusyStage('')
     }
   }
@@ -1056,6 +1060,7 @@ export default function App() {
                       {sc.stages.map(st => {
                         const key = `${sc.scene}:${st.stage}`
                         const isBusy = busyStage !== ''
+                        const gifBusy = busyStage === `${key}|gif`
                         const mBody = maleBodies[key] || 'default'
                         const fBody = femaleBodies[key] || 'default'
                         // this stage as built on the chosen bodies (each choice is its own folder)
@@ -1131,8 +1136,8 @@ export default function App() {
                                   title="Skyrim's bodies on the original clips beside ours, side and front"
                                   className="px-3 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 flex items-center gap-1.5"
                                 >
-                                  <Film className="w-3.5 h-3.5" />
-                                  Skyrim vs Ours GIF
+                                  {gifBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" /> : <Film className="w-3.5 h-3.5" />}
+                                  {gifBusy ? `Rendering GIF… ${gifSecs}s (about 30–60s)` : 'Skyrim vs Ours GIF'}
                                 </button>
 
                                 <button
@@ -1140,7 +1145,7 @@ export default function App() {
                                   onClick={() => openInBlender(sc.scene, st.stage)}
                                   className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 flex items-center gap-1.5"
                                 >
-                                  {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Box className="w-3.5 h-3.5" />}
+                                  {busyStage === key ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Box className="w-3.5 h-3.5" />}
                                   {v.has_blend ? 'Open in Blender' : 'Build & Open in Blender'}
                                 </button>
                               </div>
