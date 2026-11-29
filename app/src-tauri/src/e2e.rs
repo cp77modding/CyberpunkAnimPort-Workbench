@@ -144,6 +144,18 @@ fn e2e_retarget_replaces_the_blend_and_nobody_glides_back() {
     };
     let before = built(&first);
     let again = port_then_open_ticked(pack, scene, "e2e_rebuild", &[scene]);
+    // the Blender page's Skyrim vs ours GIF, on the same stage
+    let repo = config::find_roots().expect("repo root").port;
+    let page = blender::list_workbench_scenes(&repo, "e2e_rebuild").expect("the Blender page");
+    let (sc, st) = (&page[0].scene, &page[0].stages[0].stage);
+    let gif = blender::compare_gif(&repo, "e2e_rebuild", sc, st, "default", "default")
+        .unwrap_or_else(|e| panic!("the GIF failed: {e}"));
+    assert!(
+        std::fs::metadata(&gif)
+            .map(|m| m.len() > 100_000)
+            .unwrap_or(false),
+        "{gif} is missing or empty"
+    );
     assert_eq!(first, again, "the same scene opened another file");
     assert!(
         built(&again) > before,

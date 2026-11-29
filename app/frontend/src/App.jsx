@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  Film,
   FolderOpen,
   Layers,
   Loader2,
@@ -329,6 +330,22 @@ export default function App() {
     setBusyStage(key)
     try {
       await invoke('open_in_blender', { packId: workId, scene: sceneKey, stage, maleBody, femaleBody })
+      await loadWorkbench()
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusyStage('')
+    }
+  }
+
+  async function compareGif(sceneKey, stage) {
+    const key = `${sceneKey}:${stage}`
+    setBusyStage(key)
+    try {
+      await invoke('compare_gif', {
+        packId: workId, scene: sceneKey, stage,
+        maleBody: maleBodies[key] || 'default', femaleBody: femaleBodies[key] || 'default',
+      })
       await loadWorkbench()
     } catch (e) {
       fail(e)
@@ -1107,6 +1124,16 @@ export default function App() {
                                     Inspect Changes
                                   </button>
                                 )}
+
+                                <button
+                                  disabled={isBusy}
+                                  onClick={() => compareGif(sc.scene, st.stage)}
+                                  title="Skyrim's bodies on the original clips beside ours, side and front"
+                                  className="px-3 py-1.5 text-xs rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 flex items-center gap-1.5"
+                                >
+                                  <Film className="w-3.5 h-3.5" />
+                                  Skyrim vs Ours GIF
+                                </button>
 
                                 <button
                                   disabled={isBusy}

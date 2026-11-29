@@ -461,6 +461,36 @@ fn find_stage(
         .ok_or_else(|| format!("Stage {stage} not found in {scene}"))
 }
 
+/// the stage's Skyrim vs ours GIF (cp77_handoff compare.py), its Blender file built first if it needs to be
+pub fn compare_gif(
+    repo: &Path,
+    pack_id: &str,
+    scene: &str,
+    stage: &str,
+    male: &str,
+    female: &str,
+) -> Result<String, String> {
+    let blend = build_stage(repo, pack_id, scene, stage, male, female, false)?;
+    let folder = Path::new(&blend)
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| format!("{blend} is not in a stage folder"))?;
+    let out = handoff_py(
+        repo,
+        "compare.py",
+        &[
+            "--dir".into(),
+            folder.to_string_lossy().to_string(),
+            "--stage".into(),
+            stage.into(),
+        ],
+    )?;
+    out.lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("gif ").map(|p| p.trim().to_string()))
+        .ok_or_else(|| format!("compare.py did not say what it made:\n{out}"))
+}
+
 /// build the stage (once) on these bodies and open it in Blender; returns the .blend
 pub fn open_in_blender(
     repo: &Path,

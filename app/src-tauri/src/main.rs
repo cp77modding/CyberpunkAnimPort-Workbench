@@ -137,6 +137,32 @@ fn open_in_blender(
     )
 }
 
+/// Skyrim's bodies on the original clips beside ours, rendered as a GIF and opened in the viewer; returns its path
+#[tauri::command(async)]
+fn compare_gif(
+    state: State<'_, AppState>,
+    pack_id: String,
+    scene: String,
+    stage: String,
+    male_body: String,
+    female_body: String,
+) -> Result<String, String> {
+    let _slot = pipeline::JobSlot::take()?;
+    let gif = blender::compare_gif(
+        &state.repo,
+        &pipeline::clean_pack_id(&pack_id)?,
+        &scene,
+        &stage,
+        &male_body,
+        &female_body,
+    )?;
+    Command::new("explorer.exe")
+        .arg(&gif)
+        .spawn()
+        .map_err(|e| format!("Failed opening {gif}: {e}"))?;
+    Ok(gif)
+}
+
 #[tauri::command(async)]
 fn check_stage_edits(
     state: State<'_, AppState>,
@@ -237,6 +263,7 @@ fn main() {
             get_workbench,
             open_in_blender,
             check_stage_edits,
+            compare_gif,
             start_package,
             open_dist_folder,
         ])
