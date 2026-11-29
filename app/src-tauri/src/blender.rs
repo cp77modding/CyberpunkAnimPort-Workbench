@@ -489,7 +489,7 @@ fn find_stage(
         .ok_or_else(|| format!("Stage {stage} not found in {scene}"))
 }
 
-/// the stage's Skyrim vs ours GIF (cp77_handoff compare.py), its Blender file built first if it needs to be
+/// the stage's Skyrim vs ours stick-figure GIF (cp77_handoff compare.py): no Blender, no stage build
 pub fn compare_gif(
     repo: &Path,
     pack_id: &str,
@@ -498,21 +498,15 @@ pub fn compare_gif(
     male: &str,
     female: &str,
 ) -> Result<String, String> {
-    let blend = build_stage(repo, pack_id, scene, stage, male, female, false)?;
-    let folder = Path::new(&blend)
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| format!("{blend} is not in a stage folder"))?;
-    let out = handoff_py(
-        repo,
-        "compare.py",
-        &[
-            "--dir".into(),
-            folder.to_string_lossy().to_string(),
-            "--stage".into(),
-            stage.into(),
-        ],
-    )?;
+    let st = find_stage(repo, pack_id, scene, stage)?;
+    let mut args: Vec<String> = ["--scene", scene, "--stage", stage, "--source", pack_id]
+        .map(String::from)
+        .to_vec();
+    let body = body_arg(&st.roles, male, female);
+    if !body.is_empty() {
+        args.extend(["--body".into(), body]);
+    }
+    let out = handoff_py(repo, "compare.py", &args)?;
     out.lines()
         .rev()
         .find_map(|l| l.strip_prefix("gif ").map(|p| p.trim().to_string()))
