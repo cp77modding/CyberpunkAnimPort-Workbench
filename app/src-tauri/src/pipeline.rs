@@ -50,12 +50,18 @@ impl Drop for JobSlot {
     }
 }
 
-/// a pack id as tools/port.py takes it: lower case letters, digits and _, not one of the mod's own packs
-pub fn clean_pack_id(raw: &str) -> Result<String, String> {
+/// a pack id to read or edit: lower case letters, digits and _; our own packs (opensex, ostimng) too
+pub fn pack_id(raw: &str) -> Result<String, String> {
     let id = raw.trim().to_lowercase();
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err("Pack ID must use letters, digits or _ only.".into());
     }
+    Ok(id)
+}
+
+/// a pack id to make a pack under (retarget, package): not one of the mod's own packs
+pub fn clean_pack_id(raw: &str) -> Result<String, String> {
+    let id = pack_id(raw)?;
     if BUILTIN.contains(&id.as_str()) {
         return Err(format!(
             "\"{id}\" is one of NightCityNet's own packs: pick another Pack ID."

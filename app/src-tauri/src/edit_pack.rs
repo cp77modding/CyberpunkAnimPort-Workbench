@@ -344,6 +344,16 @@ mod tests {
         }
     }
 
+    /// an editable pack opens on the Blender page with its scenes: the name check lets our own packs through
+    #[test]
+    fn our_pack_opens_with_its_scenes() {
+        let repo = crate::config::find_roots().expect("repo").port;
+        let id = crate::pipeline::pack_id("opensex").expect("our pack refused");
+        assert!(crate::pipeline::clean_pack_id("opensex").is_err());
+        let page = crate::blender::list_workbench_scenes(&repo, &id).expect("the Blender page");
+        assert!(page.len() > 50, "only {} scenes", page.len());
+    }
+
     #[test]
     fn a_remote_names_its_repo() {
         for r in [

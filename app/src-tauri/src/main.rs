@@ -166,7 +166,7 @@ fn get_workbench(
     state: State<'_, AppState>,
     pack_id: String,
 ) -> Result<Vec<blender::WorkbenchScene>, String> {
-    blender::list_workbench_scenes(&state.repo, &pipeline::clean_pack_id(&pack_id)?)
+    blender::list_workbench_scenes(&state.repo, &pipeline::pack_id(&pack_id)?)
 }
 
 // (async): runs off the window's thread, so a minute-long build does not freeze the app
@@ -182,7 +182,7 @@ fn open_in_blender(
     let _slot = pipeline::JobSlot::take()?;
     blender::open_in_blender(
         &state.repo,
-        &pipeline::clean_pack_id(&pack_id)?,
+        &pipeline::pack_id(&pack_id)?,
         &scene,
         &stage,
         &male_body,
@@ -203,7 +203,7 @@ fn compare_gif(
     let _slot = pipeline::JobSlot::take()?;
     let gif = blender::compare_gif(
         &state.repo,
-        &pipeline::clean_pack_id(&pack_id)?,
+        &pipeline::pack_id(&pack_id)?,
         &scene,
         &stage,
         &male_body,
@@ -229,7 +229,7 @@ fn check_stage_edits(
     let _slot = pipeline::JobSlot::take()?;
     blender::inspect_stage_edits(
         &state.repo,
-        &pipeline::clean_pack_id(&pack_id)?,
+        &pipeline::pack_id(&pack_id)?,
         &scene,
         &stage,
         &male_body,
