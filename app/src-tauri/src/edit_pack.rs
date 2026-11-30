@@ -1,6 +1,6 @@
 //! Editing a pack we already ship (docs/edit-our-packs.md): the packs of the animations repo
 //! (cp77modding/CyberpunkAnimations) that ship their GLBs, and the last step: Update package locally, or that and a
-//! pull request with Skyrim | before | after GIFs of each edited stage.
+//! pull request with a before / after GIF of each edited stage.
 use crate::config::{
     base_env, find_python, get_packs_dir, load_config, resolve_rel, CREATE_NO_WINDOW,
 };
@@ -110,10 +110,25 @@ pub(crate) fn changed_files(top: &Path, rel: &str) -> Result<Vec<(String, bool)>
         .collect())
 }
 
-/// (size, write time) of a file, None when it is gone
-fn stamp_of(p: &Path) -> Option<(u64, std::time::SystemTime)> {
-    let m = fs::metadata(p).ok()?;
-    Some((m.len(), m.modified().ok()?))
+/// the clip families of a --sets file ("opensex\anims\npc\stasta_ma.anims" -> "stasta")
+fn families_of(sets: &str) -> Vec<String> {
+    let mut out: Vec<String> = sets
+        .lines()
+        .filter_map(|l| l.trim().rsplit(['/', '\\']).next())
+        .filter_map(|f| f.split('_').next())
+        .filter(|f| !f.is_empty())
+        .map(str::to_string)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// a pack file the cook of these families writes: one of their .anims or glbs; never the archive, which is packed
+/// from the whole local pack
+fn of_sets(path: &str, families: &[String]) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    !path.contains("/archive/pc/mod/") && families.iter().any(|f| name.starts_with(&format!("{f}_")))
 }
 
 /// the stages edited in Blender (sent back now or before): (scene folder, stage, scene)
@@ -208,16 +223,6 @@ pub(crate) fn finish(
             gifs.push((scene, stage, PathBuf::from(gif.trim())));
         }
     }
-    let (top, rel) = animations_repo(repo, pack)?;
-    // what the checkout already had changed: a pull request carries only what this cook wrote
-    let earlier: std::collections::HashMap<String, Option<(u64, std::time::SystemTime)>> =
-        changed_files(&top, &rel)?
-            .into_iter()
-            .map(|(p, _)| {
-                let k = stamp_of(&top.join(&p));
-                (p, k)
-            })
-            .collect();
     let only = sets.to_string_lossy().to_string();
     for (st, step) in [
         ("Updating GLBs (keeping Blender edits)", "glbs"),
@@ -236,9 +241,12 @@ pub(crate) fn finish(
         ];
         job.run(st, &py, &args, repo, &[], true)?;
     }
+    let (top, rel) = animations_repo(repo, pack)?;
+    // only the edited sets' files and the archive: the checkout's other changes stay out of a pull request
+    let families = families_of(&fs::read_to_string(&sets).map_err(|e| e.to_string())?);
     let changed: Vec<(String, bool)> = changed_files(&top, &rel)?
         .into_iter()
-        .filter(|(p, _)| earlier.get(p).is_none_or(|k| *k != stamp_of(&top.join(p))))
+        .filter(|(p, _)| of_sets(p, &families))
         .collect();
     if !pr {
         return Ok(
@@ -307,7 +315,8 @@ fn make_pr(
         fs::create_dir_all(wt.join(&media)).map_err(|e| e.to_string())?;
         let mut body = format!(
             "{title}\n\nEdited in Blender with CyberpunkAnimPort-Workbench. \
-             Each GIF: Skyrim | before | after, side and front.\n\n"
+             Each GIF, side and front: Skyrim, then ours over a blue ghost of the stage as first built, \
+             coloured by how far each part moved (grey none, yellow some, red most).\n\n"
         );
         for (scene, stage, gif) in gifs {
             let name = format!("{scene}_{stage}.gif");
@@ -412,7 +421,34 @@ mod tests {
         let r = super::finish(&job, &repo, "opensex", false, "dry run").expect("update");
         println!("result {r}");
         let (top, rel) = super::animations_repo(&repo, "opensex").expect("animations repo");
-        println!("checkout now has {} changed", super::changed_files(&top, &rel).unwrap().len());
+        let cfg = crate::config::load_config(&repo).unwrap();
+        let run = crate::config::resolve_rel(&repo, cfg["sources"]["opensex"]["run"].as_str().unwrap());
+        let fam = super::families_of(&std::fs::read_to_string(run.join("edit_sets.txt")).unwrap());
+        for (p, d) in super::changed_files(&top, &rel).unwrap() {
+            if super::of_sets(&p, &fam) {
+                println!("pr carries {p}{}", if d { " (deleted)" } else { "" });
+            }
+        }
+    }
+
+    /// the whole Create PR, push and pull request included: run by hand only
+    #[test]
+    #[ignore]
+    fn a_real_pr() {
+        let repo = crate::config::find_roots().expect("repo").port;
+        let job = crate::pipeline::Job::new(None, "edit", "package");
+        let r = super::finish(&job, &repo, "opensex", true, "Blender edits: stasta, stakne").expect("pr");
+        println!("result {r}");
+    }
+
+    #[test]
+    fn a_pr_carries_only_the_edited_sets() {
+        let fam = super::families_of("opensex\\anims\\npc\\stasta_ma.anims\nopensex/anims/npc/kneafo_wa.anims\n");
+        assert_eq!(fam, ["kneafo", "stasta"]);
+        assert!(super::of_sets("opensex/depot/opensex/anims/man_big/stasta_ma_man_big.anims", &fam));
+        assert!(!super::of_sets("opensex/archive/pc/mod/opensex.archive", &fam));
+        assert!(!super::of_sets("opensex/depot/opensex/anims/npc/3plying_ma.anims", &fam));
+        assert!(!super::of_sets("opensex/scene-list.json", &fam));
     }
 }
 
