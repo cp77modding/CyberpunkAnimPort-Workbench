@@ -1,6 +1,6 @@
 //! Editing a pack we already ship (docs/edit-our-packs.md): the packs of the animations repo
 //! (cp77modding/CyberpunkAnimations) that ship their GLBs, and the last step: Update package locally, or that and a
-//! pull request with a before / after GIF of each edited stage.
+//! pull request of the edited sets.
 use crate::config::{
     base_env, find_python, get_packs_dir, load_config, resolve_rel, CREATE_NO_WINDOW,
 };
@@ -206,23 +206,6 @@ pub(crate) fn finish(
     // only the edited sets are cooked: the rest of the pack stays as shipped
     let sets = run.join("edit_sets.txt");
     fs::write(&sets, sets_of(&edited)?.join("\n")).map_err(|e| e.to_string())?;
-    // rendered before the cook: a rebuilt glb would make the stage rebuild over its "before" copy
-    let mut gifs = Vec::new();
-    if pr {
-        let st = "Rendering before / after GIFs";
-        job.stage(st);
-        for (dir, stage, scene) in edited.clone() {
-            job.log(st, &format!("{scene} {stage}..."));
-            let args = ["--dir", &dir, "--stage", &stage, "--before"].map(String::from);
-            let out = crate::blender::handoff_py(repo, "compare.py", &args)?;
-            let gif = out
-                .lines()
-                .rev()
-                .find_map(|l| l.strip_prefix("gif "))
-                .ok_or_else(|| format!("compare.py made no GIF for {scene} {stage}:\n{out}"))?;
-            gifs.push((scene, stage, PathBuf::from(gif.trim())));
-        }
-    }
     let only = sets.to_string_lossy().to_string();
     for (st, step) in [
         ("Updating GLBs (keeping Blender edits)", "glbs"),
@@ -259,17 +242,17 @@ pub(crate) fn finish(
             "The {pack} pack did not change: there is nothing to send."
         ));
     }
-    let url = make_pr(job, &top, &changed, &gifs, title)?;
+    let url = make_pr(job, &top, &changed, &edited, title)?;
     Ok(json!({ "pack_id": pack, "pr_url": url, "changed": changed.len() }))
 }
 
-/// a branch with the changed files and the GIFs, made in a worktree of its own (the user's checkout keeps the local
+/// a branch with the changed files (no pictures: the scenes are explicit, GitHub is not the place), made in a worktree of its own (the user's checkout keeps the local
 /// update and its branch), pushed, and a pull request opened on it
 fn make_pr(
     job: &Job,
     top: &Path,
     changed: &[(String, bool)],
-    gifs: &[(String, String, PathBuf)],
+    edited: &[(String, String, String)],
     title: &str,
 ) -> Result<String, String> {
     let st = "Creating the pull request";
@@ -311,19 +294,14 @@ fn make_pr(
             }
             fs::copy(top.join(path), &dst).map_err(|e| format!("{path}: {e}"))?;
         }
-        let media = format!("pr-media/{branch}");
-        fs::create_dir_all(wt.join(&media)).map_err(|e| e.to_string())?;
-        let mut body = format!(
-            "{title}\n\nEdited in Blender with CyberpunkAnimPort-Workbench. \
-             Each GIF, side and front: Skyrim, then ours over a blue ghost of the stage as first built, \
-             coloured by how far each part moved (grey none, yellow some, red most).\n\n"
-        );
-        for (scene, stage, gif) in gifs {
-            let name = format!("{scene}_{stage}.gif");
-            fs::copy(gif, wt.join(&media).join(&name)).map_err(|e| e.to_string())?;
-            body += &format!(
-                "### {scene} {stage}\n![{scene} {stage}](https://github.com/{slug}/raw/{branch}/{media}/{name})\n\n"
-            );
+        let mut body = format!("{title}
+
+Edited in Blender with CyberpunkAnimPort-Workbench. Stages:
+
+");
+        for (_, stage, scene) in edited {
+            body += &format!("- {scene} {stage}
+");
         }
         git(&wt, &["add", "-A"], &skip)?;
         git(&wt, &["commit", "-q", "-m", title], &skip)?;
