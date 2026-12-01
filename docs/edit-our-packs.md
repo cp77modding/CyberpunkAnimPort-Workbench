@@ -16,7 +16,7 @@ the fork path has not been run with a real second account yet. The contributor's
    - **Update package locally**: the Blender edits sent back, then only the edited stages' sets (`edit_sets.txt`)
      rebuilt, cooked and packed into the pack folder. Nothing leaves the PC.
    - **Create PR**: the same, then a branch made in a temporary worktree (the user's checkout is not switched) from
-     GitHub's default branch, with only the edited sets' `.anims` and `.anims.glb` (changed, or committed locally
+     GitHub's default branch, with only the edited sets' `.anims.glb` (the cooked `.anims` and the archive are rebuilt from them at release; changed, or committed locally
      and never pushed); committed, pushed, and a pull request opened listing the edited stages. Never the archive
      (packed from the whole local pack), never a GIF or picture (explicit content does not go to GitHub). A failed
      `gh pr create` deletes the pushed branch again. Only on that click.

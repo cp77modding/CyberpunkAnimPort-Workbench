@@ -171,9 +171,8 @@ fn families_of(sets: &str) -> Vec<String> {
 /// from the whole local pack
 fn of_sets(path: &str, families: &[String]) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    // only what the cook writes: never a picture, whatever its name
-    let cooked = name.ends_with(".anims") || name.ends_with(".anims.glb");
-    cooked && !path.contains("/archive/pc/mod/") && families
+    // only the animation glbs: the cooked .anims and the archive are rebuilt from them at release; never a picture
+    name.ends_with(".anims.glb") && families
             .iter()
             .any(|f| name.starts_with(&format!("{f}_")) || name.starts_with(&format!("{f}.")))
 }
@@ -497,19 +496,19 @@ mod tests {
         let fam = super::families_of("opensex\\anims\\npc\\stasta_ma.anims\nopensex/anims/npc/kneafo_wa.anims\n");
         let solo = super::families_of("x/solo.anims\n");
         assert_eq!(solo, ["solo"]);
-        assert!(super::of_sets("opensex/depot/opensex/anims/npc/solo.anims", &solo));
+        assert!(super::of_sets("opensex/glb/opensex/anims/npc/solo.anims.glb", &solo));
         assert_eq!(fam, ["kneafo", "stasta"]);
-        assert!(super::of_sets("opensex/depot/opensex/anims/man_big/stasta_ma_man_big.anims", &fam));
+        assert!(!super::of_sets("opensex/depot/opensex/anims/man_big/stasta_ma_man_big.anims", &fam));
         assert!(!super::of_sets("opensex/archive/pc/mod/opensex.archive", &fam));
-        assert!(!super::of_sets("opensex/depot/opensex/anims/npc/3plying_ma.anims", &fam));
+        assert!(!super::of_sets("opensex/glb/opensex/anims/npc/3plying_ma.anims.glb", &fam));
         assert!(!super::of_sets("opensex/scene-list.json", &fam));
-        assert!(super::of_sets("opensex/depot/opensex/anims/player/stasta_pma.anims", &fam));
+        assert!(super::of_sets("opensex/glb/opensex/anims/player/stasta_pma.anims.glb", &fam));
         assert!(super::of_sets("opensex/glb/opensex/anims/npc/stasta_ma.anims.glb", &fam));
         assert!(!super::of_sets("opensex/glb/stasta_ma.gif", &fam));
         assert!(!super::of_sets("opensex/glb/stasta_ma.png", &fam));
         // a family is never a prefix of a longer one
         let kne = super::families_of("opensex\\anims\\npc\\kne_ma.anims");
-        assert!(!super::of_sets("opensex/depot/opensex/anims/npc/knelyb_ma.anims", &kne));
+        assert!(!super::of_sets("opensex/glb/opensex/anims/npc/knelyb_ma.anims.glb", &kne));
     }
 }
 

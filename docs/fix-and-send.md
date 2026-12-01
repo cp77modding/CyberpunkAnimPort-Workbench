@@ -16,8 +16,9 @@ us: review the PR (we look at it in game) -> merge -> it ships in the next relea
 ```
 
 - One pull request carries every stage you edited since your last send.
-- It carries only the animation files of the sets you edited (`.anims` and their `.glb`): never the pack's archive,
-  never anything else in your folder. We rebuild the archive when we release.
+- It carries only the animation `.glb` files of the sets you edited: never the cooked `.anims`, never the pack's
+  archive, never anything else in your folder. We cook the `.anims` and rebuild the archive from your glbs when we
+  release.
 - **No pictures or GIFs go to GitHub.** These are adult scenes and GitHub does not allow sexual content. The app
   makes a comparison GIF on your PC for you to look at; post one where adult content is allowed (LoversLab, or Nexus
   with its adult flag) if you want to show the fix.
