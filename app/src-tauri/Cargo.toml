@@ -1,6 +1,6 @@
 [package]
 name = "cyberpunk-animport"
-version = "0.2.0"
+version = "0.2.1"
 description = "Native Cyberpunk 2077 Animation Port Workbench"
 edition = "2021"
 
