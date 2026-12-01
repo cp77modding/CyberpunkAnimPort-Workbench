@@ -24,5 +24,6 @@ try {
 
 $kind = if ($Debug) { 'debug' } else { 'release' }
 $exe = Join-Path $root "app\src-tauri\target\$kind\cyberpunk-animport.exe"
-Copy-Item $exe (Join-Path $root 'CyberpunkAnimPort.exe') -Force
+# a running app locks its exe: the copy fails and the old build stays, so stop rather than report it built
+Copy-Item $exe (Join-Path $root 'CyberpunkAnimPort.exe') -Force -ErrorAction Stop
 Write-Host "built: $(Join-Path $root 'CyberpunkAnimPort.exe')"
