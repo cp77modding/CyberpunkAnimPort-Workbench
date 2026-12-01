@@ -103,11 +103,24 @@ pub(crate) fn changed_files(top: &Path, rel: &str) -> Result<Vec<(String, bool)>
         &["status", "--porcelain", "-uall", "-z", "--", rel],
         &[],
     )?;
-    Ok(out
-        .split('\0')
-        .filter(|l| l.len() > 3)
-        .map(|l| (l[3..].to_string(), l[..2].contains('D')))
-        .collect())
+    let mut res = Vec::new();
+    let mut it = out.split('\0').filter(|l| !l.is_empty());
+    while let Some(l) = it.next() {
+        if l.len() <= 3 {
+            continue;
+        }
+        let xy = &l[..2];
+        // a rename or copy is followed by its source path: that path is deleted by a rename
+        if xy.contains('R') || xy.contains('C') {
+            if let Some(src) = it.next() {
+                if xy.contains('R') {
+                    res.push((src.to_string(), true));
+                }
+            }
+        }
+        res.push((l[3..].to_string(), xy.contains('D')));
+    }
+    Ok(res)
 }
 
 /// the clip families of a --sets file ("opensex\anims\npc\stasta_ma.anims" -> "stasta")
@@ -128,7 +141,9 @@ fn families_of(sets: &str) -> Vec<String> {
 /// from the whole local pack
 fn of_sets(path: &str, families: &[String]) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    !path.contains("/archive/pc/mod/") && families.iter().any(|f| name.starts_with(&format!("{f}_")))
+    // only what the cook writes: never a picture, whatever its name
+    let cooked = name.ends_with(".anims") || name.ends_with(".anims.glb");
+    cooked && !path.contains("/archive/pc/mod/") && families.iter().any(|f| name.starts_with(&format!("{f}_")))
 }
 
 /// the stages edited in Blender (sent back now or before): (scene folder, stage, scene)
@@ -205,7 +220,12 @@ pub(crate) fn finish(
     }
     // only the edited sets are cooked: the rest of the pack stays as shipped
     let sets = run.join("edit_sets.txt");
-    fs::write(&sets, sets_of(&edited)?.join("\n")).map_err(|e| e.to_string())?;
+    let names = sets_of(&edited)?;
+    if names.is_empty() {
+        // an empty --sets file would cook the whole pack
+        return Err("The edited stages name no animation set in stages.json: nothing to cook.".into());
+    }
+    fs::write(&sets, names.join("\n")).map_err(|e| e.to_string())?;
     let only = sets.to_string_lossy().to_string();
     for (st, step) in [
         ("Updating GLBs (keeping Blender edits)", "glbs"),
@@ -283,12 +303,19 @@ fn make_pr(
         &skip,
     )?;
     let res = (|| -> Result<String, String> {
+        let mut touched: Vec<&str> = Vec::new();
         for (path, deleted) in changed {
             let dst = wt.join(path);
             if *deleted {
-                let _ = fs::remove_file(&dst);
+                match fs::remove_file(&dst) {
+                    Ok(()) => touched.push(path),
+                    // not on the base branch either: nothing to delete
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("{path}: {e}")),
+                }
                 continue;
             }
+            touched.push(path);
             if let Some(p) = dst.parent() {
                 fs::create_dir_all(p).map_err(|e| e.to_string())?;
             }
@@ -303,7 +330,13 @@ Edited in Blender with CyberpunkAnimPort-Workbench. Stages:
             body += &format!("- {scene} {stage}
 ");
         }
-        git(&wt, &["add", "-A"], &skip)?;
+        // only the copied paths: nothing else of the worktree can ride along
+        let mut add = vec!["add", "-A", "--"];
+        add.extend(touched.iter().copied());
+        git(&wt, &add, &skip)?;
+        if git(&wt, &["diff", "--cached", "--quiet"], &skip).is_ok() {
+            return Err(format!("The edited sets already match origin/{base}: there is nothing to send."));
+        }
         git(&wt, &["commit", "-q", "-m", title], &skip)?;
         job.log(st, &format!("Pushing {branch} to {slug}..."));
         git(&wt, &["push", "-q", "-u", "origin", &branch], &skip)?;
@@ -332,6 +365,10 @@ Edited in Blender with CyberpunkAnimPort-Workbench. Stages:
             st,
             &format!("WARNING: the worktree {wts} was not removed: {e}"),
         );
+    }
+    // the local branch is only the push's: kept, it piles up one per attempt
+    if let Err(e) = git(top, &["branch", "-D", &branch], &[]) {
+        job.log(st, &format!("WARNING: the branch {branch} was not deleted: {e}"));
     }
     res
 }
@@ -427,6 +464,13 @@ mod tests {
         assert!(!super::of_sets("opensex/archive/pc/mod/opensex.archive", &fam));
         assert!(!super::of_sets("opensex/depot/opensex/anims/npc/3plying_ma.anims", &fam));
         assert!(!super::of_sets("opensex/scene-list.json", &fam));
+        assert!(super::of_sets("opensex/depot/opensex/anims/player/stasta_pma.anims", &fam));
+        assert!(super::of_sets("opensex/glb/opensex/anims/npc/stasta_ma.anims.glb", &fam));
+        assert!(!super::of_sets("opensex/glb/stasta_ma.gif", &fam));
+        assert!(!super::of_sets("opensex/glb/stasta_ma.png", &fam));
+        // a family is never a prefix of a longer one
+        let kne = super::families_of("opensex\\anims\\npc\\kne_ma.anims");
+        assert!(!super::of_sets("opensex/depot/opensex/anims/npc/knelyb_ma.anims", &kne));
     }
 }
 
