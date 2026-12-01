@@ -3,6 +3,8 @@
 A desktop app over cyberpunk_animport: pick a Skyrim pack, choose its animations, retarget, fix hands in Blender
 (cp77_handoff), cook and zip. Source only: no exe, tools or game files are kept here.
 
+**Fixing a scene of our packs and sending the fix in:** [docs/fix-and-send.md](docs/fix-and-send.md).
+
 ## Build
 
 Needs Node.js, Rust (stable MSVC, `%USERPROFILE%\.cargo\bin`) and the Visual Studio C++ build tools.

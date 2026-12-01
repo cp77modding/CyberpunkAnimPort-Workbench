@@ -1,6 +1,7 @@
 # Editing a pack we already ship
 
-Status: built (`app/src-tauri/src/edit_pack.rs`). Create PR has not been run against the real repo yet.
+Status: built (`app/src-tauri/src/edit_pack.rs`), and Create PR run for real (2026-11-30). Sending from a fork is not
+built: Create PR needs write access to the animations repo. The contributor's guide is [fix-and-send.md](fix-and-send.md).
 
 ## What the user does
 
@@ -13,9 +14,11 @@ Status: built (`app/src-tauri/src/edit_pack.rs`). Create PR has not been run aga
 4. **Cook & Package**, two buttons:
    - **Update package locally**: the Blender edits sent back, then only the edited stages' sets (`edit_sets.txt`)
      rebuilt, cooked and packed into the pack folder. Nothing leaves the PC.
-   - **Create PR**: the same, plus a Skyrim | before | after GIF of each edited stage; then a branch made in a
-     temporary worktree (the user's checkout is not switched), the changed files and the GIFs (`pr-media/<branch>/`)
-     committed, pushed, and a pull request opened with the GIFs in its description. Only on that click.
+   - **Create PR**: the same, then a branch made in a temporary worktree (the user's checkout is not switched) from
+     GitHub's default branch, with only the edited sets' `.anims` and `.anims.glb` (changed, or committed locally
+     and never pushed); committed, pushed, and a pull request opened listing the edited stages. Never the archive
+     (packed from the whole local pack), never a GIF or picture (explicit content does not go to GitHub). A failed
+     `gh pr create` deletes the pushed branch again. Only on that click.
 
 ## Facts the build depends on
 
