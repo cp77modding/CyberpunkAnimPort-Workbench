@@ -1,7 +1,8 @@
 # Editing a pack we already ship
 
-Status: built (`app/src-tauri/src/edit_pack.rs`), and Create PR run for real (2026-11-30). Sending from a fork is not
-built: Create PR needs write access to the animations repo. The contributor's guide is [fix-and-send.md](fix-and-send.md).
+Status: built (`app/src-tauri/src/edit_pack.rs`), and Create PR run for real (2026-11-30). A contributor without access sends from
+their fork (`github.rs`: the GitHub box, Set up my fork; the push goes to `origin`, the pull request to `upstream`);
+the fork path has not been run with a real second account yet. The contributor's guide is [fix-and-send.md](fix-and-send.md).
 
 ## What the user does
 

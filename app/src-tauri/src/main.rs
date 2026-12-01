@@ -4,6 +4,7 @@ mod blender;
 mod config;
 mod e2e;
 mod edit_pack;
+mod github;
 mod localcfg;
 mod picks;
 mod pipeline;
@@ -66,6 +67,18 @@ fn pack_scene_graph(
     pack: String,
 ) -> Result<Vec<edit_pack::GraphScene>, String> {
     edit_pack::scene_graph(&state.repo, &pipeline::pack_id(&pack)?)
+}
+
+/// who the user is on GitHub, where their pull request goes and where it is pushed from
+#[tauri::command(async)]
+fn github_status(state: State<'_, AppState>, pack: String) -> Result<github::GitHubStatus, String> {
+    github::status(&state.repo, &pipeline::pack_id(&pack)?)
+}
+
+/// the user's fork of the animations repo, made and set as the clone's origin (ours becomes upstream)
+#[tauri::command(async)]
+fn github_fork(state: State<'_, AppState>, pack: String) -> Result<github::GitHubStatus, String> {
+    github::fork(&state.repo, &pipeline::pack_id(&pack)?)
 }
 
 /// the packs in our animations repo that ship their GLBs, so can be edited
@@ -326,6 +339,8 @@ fn main() {
             stop_gif,
             list_edit_packs,
             pack_scene_graph,
+            github_status,
+            github_fork,
             get_source,
             set_source,
             list_packs,

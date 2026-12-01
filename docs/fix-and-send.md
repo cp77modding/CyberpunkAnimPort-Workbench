@@ -28,9 +28,19 @@ us: review the PR (we look at it in game) -> merge -> it ships in the next relea
   (`cp77_handoff`) and Blender 4.5.
 - A clone of `cp77modding/CyberpunkAnimations` (Git LFS installed), set as **packs** in the settings.
 - The pack's port run on your PC (the app says so when a pack cannot open).
-- The GitHub CLI, logged in: `gh auth login`.
-- **Write access to cp77modding/CyberpunkAnimations.** Create PR pushes its branch there. Ask us for access; sending
-  from your own fork is not built yet.
+- A GitHub account and the GitHub CLI, logged in: `gh auth login`.
+
+You need no access to our repo. Your fix goes through **your own copy of it on GitHub (a fork)**: the app pushes
+your branch there and opens the pull request on ours. The **GitHub** box on the Cook & Package page shows how it is
+set up:
+
+- **Logged in as**: your GitHub account.
+- **Pull request goes to**: our repo, `cp77modding/CyberpunkAnimations`.
+- **Pushed from**: your fork, `<you>/CyberpunkAnimations`.
+
+The first time, it says you cannot push to our repo: press **Set up my fork**. It makes the fork on GitHub (or finds
+the one you have) and points your clone at it, with ours kept as `upstream`. Create PR stays greyed out until the
+box is ready. Cloning with `gh repo fork cp77modding/CyberpunkAnimations --clone` gives the same setup in one step.
 
 ## Steps
 

@@ -12,7 +12,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn git(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
+pub(crate) fn git(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String, String> {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
@@ -73,7 +73,7 @@ pub fn list(repo: &Path) -> Result<Vec<EditPack>, String> {
 }
 
 /// the repo a pack is in, and the pack's folder in it
-fn animations_repo(repo: &Path, pack_id: &str) -> Result<(PathBuf, String), String> {
+pub(crate) fn animations_repo(repo: &Path, pack_id: &str) -> Result<(PathBuf, String), String> {
     let cfg = load_config(repo)?;
     // "pack" is a folder name under "packs"
     let pack = get_packs_dir(repo, &cfg).join(
@@ -124,8 +124,8 @@ pub(crate) fn changed_files(top: &Path, rel: &str) -> Result<Vec<(String, bool)>
 }
 
 /// the animations repo's default branch on GitHub
-fn default_branch(top: &Path) -> Result<String, String> {
-    let head = git(top, &["ls-remote", "--symref", "origin", "HEAD"], &[])?;
+fn default_branch(top: &Path, remote: &str) -> Result<String, String> {
+    let head = git(top, &["ls-remote", "--symref", remote, "HEAD"], &[])?;
     head.lines()
         .find_map(|l| l.strip_prefix("ref: refs/heads/"))
         .and_then(|l| l.split_whitespace().next())
@@ -133,10 +133,9 @@ fn default_branch(top: &Path) -> Result<String, String> {
         .ok_or_else(|| "could not tell the animations repo's default branch".to_string())
 }
 
-/// the pack's files the local commits changed against origin/<base>: (path, deleted)
-fn committed_since(top: &Path, rel: &str, base: &str) -> Result<Vec<(String, bool)>, String> {
-    let from = format!("origin/{base}");
-    let out = git(top, &["diff", "--name-status", "-z", &from, "HEAD", "--", rel], &[])?;
+/// the pack's files the local commits changed against `from` (remote/branch): (path, deleted)
+fn committed_since(top: &Path, rel: &str, from: &str) -> Result<Vec<(String, bool)>, String> {
+    let out = git(top, &["diff", "--name-status", "-z", from, "HEAD", "--", rel], &[])?;
     let mut res = Vec::new();
     let mut it = out.split('\0').filter(|l| !l.is_empty());
     while let Some(st) = it.next() {
@@ -292,9 +291,10 @@ pub(crate) fn finish(
     }
     // committed here but never pushed: GitHub lacks it as much as an uncommitted change
     let mut changed = changed;
-    let base = default_branch(&top)?;
-    git(&top, &["fetch", "-q", "origin", &base], &[])?;
-    for (p, d) in committed_since(&top, &rel, &base)? {
+    let rm = crate::github::remotes(&top)?;
+    let base = default_branch(&top, &rm.target)?;
+    git(&top, &["fetch", "-q", &rm.target, &base], &[])?;
+    for (p, d) in committed_since(&top, &rel, &format!("{}/{base}", rm.target))? {
         if of_sets(&p, &families) && !changed.iter().any(|(q, _)| *q == p) {
             changed.push((p, d));
         }
@@ -319,10 +319,10 @@ fn make_pr(
 ) -> Result<String, String> {
     let st = "Creating the pull request";
     job.stage(st);
-    let base = default_branch(top)?;
-    let slug = slug_of(&git(top, &["remote", "get-url", "origin"], &[])?)
-        .ok_or("the animations repo's origin is not a GitHub URL")?;
-    git(top, &["fetch", "-q", "origin", &base], &[])?;
+    // a fork's clone pushes to the fork (origin) and asks our repo (upstream); a maintainer's, both origin
+    let rm = crate::github::remotes(top)?;
+    let base = default_branch(top, &rm.target)?;
+    git(top, &["fetch", "-q", &rm.target, &base], &[])?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -332,7 +332,7 @@ fn make_pr(
     let wts = wt.to_string_lossy().to_string();
     // LFS files stay pointers in the worktree: only the changed ones are copied in whole
     let skip = [("GIT_LFS_SKIP_SMUDGE", "1")];
-    let from = format!("origin/{base}");
+    let from = format!("{}/{base}", rm.target);
     git(
         top,
         &["worktree", "add", "-q", "-b", &branch, &wts, &from],
@@ -357,28 +357,24 @@ fn make_pr(
             }
             fs::copy(top.join(path), &dst).map_err(|e| format!("{path}: {e}"))?;
         }
-        let mut body = format!("{title}
-
-Edited in Blender with CyberpunkAnimPort-Workbench. Stages:
-
-");
+        let mut body = format!("{title}\n\nEdited in Blender with CyberpunkAnimPort-Workbench. Stages:\n\n");
         for (_, stage, scene) in edited {
-            body += &format!("- {scene} {stage}
-");
+            body += &format!("- {scene} {stage}\n");
         }
         // only the copied paths: nothing else of the worktree can ride along
         let mut add = vec!["add", "-A", "--"];
         add.extend(touched.iter().copied());
         git(&wt, &add, &skip)?;
         if git(&wt, &["diff", "--cached", "--quiet"], &skip).is_ok() {
-            return Err(format!("The edited sets already match origin/{base}: there is nothing to send."));
+            return Err(format!("The edited sets already match {from}: there is nothing to send."));
         }
         git(&wt, &["commit", "-q", "-m", title], &skip)?;
-        job.log(st, &format!("Pushing {branch} to {slug}..."));
+        job.log(st, &format!("Pushing {branch} to {}...", rm.push_slug));
         git(&wt, &["push", "-q", "-u", "origin", &branch], &skip)?;
+        let head = rm.head(&branch);
         let out = Command::new("gh")
             .args([
-                "pr", "create", "--repo", &slug, "--base", &base, "--head", &branch, "--title",
+                "pr", "create", "--repo", &rm.target_slug, "--base", &base, "--head", &head, "--title",
                 title, "--body", &body,
             ])
             .current_dir(&wt)
@@ -645,6 +641,7 @@ mod ui_data {
             "list_edit_packs": super::list(&repo).unwrap(),
             "pack_scene_graph": super::scene_graph(&repo, "opensex").unwrap(),
             "get_workbench": crate::blender::list_workbench_scenes(&repo, "opensex").unwrap(),
+            "github_status": crate::github::status(&repo, "opensex").unwrap(),
         });
         let out = std::env::var("UI_DATA").expect("UI_DATA");
         std::fs::write(out, serde_json::to_string(&v).unwrap()).unwrap();

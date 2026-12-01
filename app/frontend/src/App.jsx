@@ -116,6 +116,23 @@ export default function App() {
     invoke('get_next_version', { packId: workId }).then(setVersion).catch(fail)
   }, [step, workId, packageJob?.status])
 
+  // our packs: who the user is on GitHub and where a pull request goes, read when the package step opens
+  const [gitHub, setGitHub] = useState(null)
+  const [gitHubBusy, setGitHubBusy] = useState(false)
+  async function readGitHub(fork = false) {
+    setGitHubBusy(true)
+    try {
+      setGitHub(await invoke(fork ? 'github_fork' : 'github_status', { pack: workId }))
+    } catch (e) {
+      setGitHub({ mode: 'error', note: String(e) })
+    } finally {
+      setGitHubBusy(false)
+    }
+  }
+  useEffect(() => {
+    if (step === 5 && workId && selectedPack?.format === 'edit') readGitHub()
+  }, [step, workId, selectedPack?.format])
+
   // Setup / Settings modal
   const [showSetup, setShowSetup] = useState(false)
   const [settings, setSettings] = useState(null)
@@ -446,7 +463,7 @@ export default function App() {
     }
   }
 
-  // one of our packs: cook the edited sets into it; with pr, also a pull request with before/after GIFs
+  // one of our packs: cook the edited sets into it; with pr, also a pull request of them
   async function finishEdit(pr) {
     setLogs([])
     setShowLogs(true)
@@ -1458,6 +1475,39 @@ export default function App() {
               </button>
               {selectedPack?.format === 'edit' && (
                 <div className="mt-3 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-2">
+                  <div className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 text-xs space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-zinc-200">GitHub</span>
+                      <button
+                        disabled={gitHubBusy}
+                        onClick={() => readGitHub()}
+                        className="text-zinc-400 hover:text-zinc-200 disabled:opacity-40 flex items-center gap-1"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${gitHubBusy ? 'animate-spin' : ''}`} /> Check
+                      </button>
+                    </div>
+                    {!gitHub && <div className="text-zinc-500">Reading...</div>}
+                    {gitHub?.user && <div className="text-zinc-400">Logged in as <code className="text-zinc-200">{gitHub.user}</code></div>}
+                    {gitHub?.target && <div className="text-zinc-400">Pull request goes to <code className="text-zinc-200">{gitHub.target}</code></div>}
+                    {gitHub?.push && (
+                      <div className="text-zinc-400">
+                        Pushed from <code className="text-zinc-200">{gitHub.push}</code>
+                        {gitHub.mode === 'fork' && ' (your fork)'}
+                        {gitHub.mode === 'direct' && ' (you can push here)'}
+                      </div>
+                    )}
+                    {gitHub?.clone && <div className="text-zinc-500">Clone: <code>{gitHub.clone}</code></div>}
+                    {gitHub?.note && <div className="text-amber-300">{gitHub.note}</div>}
+                    {gitHub?.mode === 'needs_fork' && (
+                      <button
+                        disabled={gitHubBusy}
+                        onClick={() => readGitHub(true)}
+                        className="mt-1 px-3 py-1 rounded bg-sky-700 hover:bg-sky-600 disabled:opacity-40 text-zinc-100"
+                      >
+                        Set up my fork
+                      </button>
+                    )}
+                  </div>
                   <input
                     value={prTitle}
                     onChange={e => setPrTitle(e.target.value)}
@@ -1473,11 +1523,11 @@ export default function App() {
                       Update package locally
                     </button>
                     <button
-                      disabled={packageJob?.status === 'running'}
+                      disabled={packageJob?.status === 'running' || !['fork', 'direct'].includes(gitHub?.mode)}
                       onClick={() => finishEdit(true)}
                       className="flex-1 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-sm"
                     >
-                      Create PR (before/after GIFs)
+                      Create PR
                     </button>
                   </div>
                   {packageJob?.result?.pr_url && (
