@@ -123,12 +123,43 @@ pub(crate) fn changed_files(top: &Path, rel: &str) -> Result<Vec<(String, bool)>
     Ok(res)
 }
 
+/// the animations repo's default branch on GitHub
+fn default_branch(top: &Path) -> Result<String, String> {
+    let head = git(top, &["ls-remote", "--symref", "origin", "HEAD"], &[])?;
+    head.lines()
+        .find_map(|l| l.strip_prefix("ref: refs/heads/"))
+        .and_then(|l| l.split_whitespace().next())
+        .map(str::to_string)
+        .ok_or_else(|| "could not tell the animations repo's default branch".to_string())
+}
+
+/// the pack's files the local commits changed against origin/<base>: (path, deleted)
+fn committed_since(top: &Path, rel: &str, base: &str) -> Result<Vec<(String, bool)>, String> {
+    let from = format!("origin/{base}");
+    let out = git(top, &["diff", "--name-status", "-z", &from, "HEAD", "--", rel], &[])?;
+    let mut res = Vec::new();
+    let mut it = out.split('\0').filter(|l| !l.is_empty());
+    while let Some(st) = it.next() {
+        let Some(p) = it.next() else { break };
+        if st.starts_with('R') || st.starts_with('C') {
+            let Some(to) = it.next() else { break };
+            if st.starts_with('R') {
+                res.push((p.to_string(), true));
+            }
+            res.push((to.to_string(), false));
+        } else {
+            res.push((p.to_string(), st.starts_with('D')));
+        }
+    }
+    Ok(res)
+}
+
 /// the clip families of a --sets file ("opensex\anims\npc\stasta_ma.anims" -> "stasta")
 fn families_of(sets: &str) -> Vec<String> {
     let mut out: Vec<String> = sets
         .lines()
         .filter_map(|l| l.trim().rsplit(['/', '\\']).next())
-        .filter_map(|f| f.split('_').next())
+        .filter_map(|f| f.trim_end_matches(".anims").split('_').next())
         .filter(|f| !f.is_empty())
         .map(str::to_string)
         .collect();
@@ -143,7 +174,9 @@ fn of_sets(path: &str, families: &[String]) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     // only what the cook writes: never a picture, whatever its name
     let cooked = name.ends_with(".anims") || name.ends_with(".anims.glb");
-    cooked && !path.contains("/archive/pc/mod/") && families.iter().any(|f| name.starts_with(&format!("{f}_")))
+    cooked && !path.contains("/archive/pc/mod/") && families
+            .iter()
+            .any(|f| name.starts_with(&format!("{f}_")) || name.starts_with(&format!("{f}.")))
 }
 
 /// the stages edited in Blender (sent back now or before): (scene folder, stage, scene)
@@ -257,6 +290,15 @@ pub(crate) fn finish(
                           "folder": top.join(&rel).to_string_lossy() }),
         );
     }
+    // committed here but never pushed: GitHub lacks it as much as an uncommitted change
+    let mut changed = changed;
+    let base = default_branch(&top)?;
+    git(&top, &["fetch", "-q", "origin", &base], &[])?;
+    for (p, d) in committed_since(&top, &rel, &base)? {
+        if of_sets(&p, &families) && !changed.iter().any(|(q, _)| *q == p) {
+            changed.push((p, d));
+        }
+    }
     if changed.is_empty() {
         return Err(format!(
             "The {pack} pack did not change: there is nothing to send."
@@ -277,13 +319,7 @@ fn make_pr(
 ) -> Result<String, String> {
     let st = "Creating the pull request";
     job.stage(st);
-    let head = git(top, &["ls-remote", "--symref", "origin", "HEAD"], &[])?;
-    let base = head
-        .lines()
-        .find_map(|l| l.strip_prefix("ref: refs/heads/"))
-        .and_then(|l| l.split_whitespace().next())
-        .ok_or("could not tell the animations repo's default branch")?
-        .to_string();
+    let base = default_branch(top)?;
     let slug = slug_of(&git(top, &["remote", "get-url", "origin"], &[])?)
         .ok_or("the animations repo's origin is not a GitHub URL")?;
     git(top, &["fetch", "-q", "origin", &base], &[])?;
@@ -351,10 +387,14 @@ Edited in Blender with CyberpunkAnimPort-Workbench. Stages:
             .output()
             .map_err(|e| format!("gh (GitHub CLI) is not installed: {e}"))?;
         if !out.status.success() {
-            return Err(format!(
-                "gh pr create failed (the branch {branch} is pushed):\n{}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ));
+            let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            // no pull request: the pushed branch would sit on GitHub with nothing pointing at it
+            return Err(match git(&wt, &["push", "-q", "origin", "--delete", &branch], &skip) {
+                Ok(_) => format!("gh pr create failed (the branch {branch} was deleted again):\n{why}"),
+                Err(e) => format!(
+                    "gh pr create failed, and the pushed branch {branch} could not be deleted ({e}):\n{why}"
+                ),
+            });
         }
         let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
         job.log(st, &format!("Pull request: {url}"));
@@ -459,6 +499,9 @@ mod tests {
     #[test]
     fn a_pr_carries_only_the_edited_sets() {
         let fam = super::families_of("opensex\\anims\\npc\\stasta_ma.anims\nopensex/anims/npc/kneafo_wa.anims\n");
+        let solo = super::families_of("x/solo.anims\n");
+        assert_eq!(solo, ["solo"]);
+        assert!(super::of_sets("opensex/depot/opensex/anims/npc/solo.anims", &solo));
         assert_eq!(fam, ["kneafo", "stasta"]);
         assert!(super::of_sets("opensex/depot/opensex/anims/man_big/stasta_ma_man_big.anims", &fam));
         assert!(!super::of_sets("opensex/archive/pc/mod/opensex.archive", &fam));
