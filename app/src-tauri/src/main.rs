@@ -140,6 +140,13 @@ fn find_progress(
     progress::find_progress(&state.repo, &work, &path, &default_id)
 }
 
+/// delete one earlier port of a pack: its run, its Blender stages, its build.local.json source
+#[tauri::command(async)]
+fn clean_up_progress(state: State<'_, AppState>, pack_id: String) -> Result<(), String> {
+    let work = config::roots()?.handoff.join("work");
+    progress::clean_up(&state.repo, &work, &pack_id)
+}
+
 /// the scene ids `pack_id` already holds from the pack at `path`: the list ticks them
 #[tauri::command(async)]
 fn get_held_scenes(
@@ -346,6 +353,7 @@ fn main() {
             list_packs,
             list_pack_scenes,
             find_progress,
+            clean_up_progress,
             get_held_scenes,
             get_next_version,
             start_retarget,

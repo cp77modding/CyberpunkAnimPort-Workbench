@@ -82,6 +82,8 @@ export default function App() {
   const workId = portedId || packId
   // earlier ports of the open pack (find_progress): shown as "resume or port again" until one is picked
   const [progress, setProgress] = useState([])
+  // the port whose Clean up was clicked once: the second click deletes it
+  const [cleanArmed, setCleanArmed] = useState(null)
 
   function resume(p) {
     setPackId(p.pack_id)
@@ -273,6 +275,7 @@ export default function App() {
     setDisplayName(pack.name)
     setStep(2)
     setProgress([])
+    setCleanArmed(null)
     invoke('find_progress', { path: pack.path, defaultId })
       .then(p => setProgress(p || []))
       .catch(e => fail(`Looking for earlier work failed: ${e}`))
@@ -845,6 +848,26 @@ export default function App() {
                     ) : (
                       <span className="text-amber-300">{p.stopped || 'The port did not finish'}: port it again</span>
                     )}
+                    <button
+                      onClick={() => {
+                        // two clicks: the first arms it, the second deletes
+                        if (cleanArmed !== p.pack_id) return setCleanArmed(p.pack_id)
+                        setCleanArmed(null)
+                        invoke('clean_up_progress', { packId: p.pack_id })
+                          .then(() => {
+                            setProgress(prev => prev.filter(x => x.pack_id !== p.pack_id))
+                            // a deleted port is no longer the one Blender and Package work on
+                            setPortedId(id => (id === p.pack_id ? '' : id))
+                          })
+                          .catch(e => fail(`Cleaning up ${p.pack_id} failed: ${e}`))
+                      }}
+                      title="Deletes this port's files and its Blender stages from this PC"
+                      className={`px-3 py-1 rounded-lg border font-semibold ${cleanArmed === p.pack_id ? 'border-red-500 bg-red-500/20 text-red-300' : 'border-zinc-700 text-zinc-300 hover:bg-zinc-800'}`}
+                    >
+                      {cleanArmed === p.pack_id
+                        ? `Delete ${p.stages_unsent > 0 ? `(${p.stages_unsent} unsent edits lost)` : 'for good'}?`
+                        : 'Clean up'}
+                    </button>
                   </div>
                 ))}
                 <button onClick={() => setProgress([])} className="text-xs text-zinc-400 hover:text-zinc-200 underline">

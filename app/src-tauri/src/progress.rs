@@ -121,6 +121,62 @@ pub fn find_progress(
     Ok(out)
 }
 
+/// one earlier port of a pack, gone: its run folder, its Blender stages and its build.local.json source. Never a
+/// pack we ship (build.json's, or one with a folder in the packs repo): those are edited, not ported again
+pub fn clean_up(repo: &Path, handoff_work: &Path, id: &str) -> Result<(), String> {
+    // ':' too: on Windows join("C:x") leaves handoff_work for another drive
+    if id.is_empty() || id.contains(['/', '\\', '.', ':']) {
+        return Err(format!("\"{id}\" is not a port id"));
+    }
+    let shipped: Value = fs::read_to_string(repo.join("build.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    if shipped["sources"].get(id).is_some() {
+        return Err(format!("{id} is one of our packs: it is not cleaned up"));
+    }
+    let cfg = load_config(repo)?;
+    let src = &cfg["sources"][id];
+    let pack = src["pack"].as_str().unwrap_or(id);
+    if crate::config::get_packs_dir(repo, &cfg).join(pack).is_dir() {
+        return Err(format!("{id} ships in the packs repo ({pack}): it is not cleaned up"));
+    }
+    // only a run under the port's work folder: a "run" pointing anywhere else is not ours to delete
+    let work = crate::config::get_work_dir(repo, &cfg);
+    if let Some(run) = src["run"].as_str().map(Path::new) {
+        let inside = run
+            .canonicalize()
+            .ok()
+            .zip(work.canonicalize().ok())
+            .is_some_and(|(r, w)| r.starts_with(&w) && r != w);
+        let canon = run.canonicalize().ok();
+        // a run another source also points at (or into) stays: only this port's entry goes
+        let shared = canon.as_ref().is_some_and(|r| {
+            cfg["sources"].as_object().into_iter().flatten().any(|(other, s)| {
+                other != id
+                    && s["run"].as_str().and_then(|o| Path::new(o).canonicalize().ok())
+                        .is_some_and(|o| o.starts_with(r) || r.starts_with(&o))
+            })
+        });
+        if run.exists() && !shared {
+            if !inside {
+                return Err(format!("{} is outside {}: not deleted", run.display(), work.display()));
+            }
+            fs::remove_dir_all(run).map_err(|e| format!("{}: {e}", run.display()))?;
+        }
+    }
+    let stages = handoff_work.join(id);
+    if stages.is_dir() {
+        fs::remove_dir_all(&stages).map_err(|e| format!("{}: {e}", stages.display()))?;
+    }
+    crate::localcfg::update(repo, |m| {
+        if let Some(s) = m.get_mut("sources").and_then(|s| s.as_object_mut()) {
+            s.remove(id);
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +227,40 @@ mod tests {
             ),
             (2, 2, 1, 1)
         );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn clean_up_deletes_a_port_and_never_a_shipped_pack() {
+        let d = std::env::temp_dir().join(format!("cp77wb_cleanup_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let work = d.join("work");
+        let run = work.join("runs").join("mine");
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("manifest.json"), "[]").unwrap();
+        fs::create_dir_all(d.join("packs").join("ours")).unwrap();
+        let shared = work.join("runs").join("shared");
+        fs::create_dir_all(&shared).unwrap();
+        let outside = d.join("elsewhere");
+        fs::create_dir_all(&outside).unwrap();
+        let cfg = serde_json::json!({"tools": {}, "work": work, "packs": d.join("packs"), "sources": {
+            "mine": {"run": run}, "ours": {"run": work.join("runs").join("o"), "pack": "ours"}, "far": {"run": outside},
+            "a": {"run": shared}, "b": {"run": shared}}});
+        fs::write(d.join("build.local.json"), cfg.to_string()).unwrap();
+        fs::write(d.join("build.json"), r#"{"sources": {"shipped": {}}}"#).unwrap();
+        let hw = d.join("hw");
+        fs::create_dir_all(hw.join("mine").join("scene").join("s1")).unwrap();
+
+        assert!(clean_up(&d, &hw, "shipped").is_err());
+        assert!(clean_up(&d, &hw, "ours").is_err());
+        assert!(clean_up(&d, &hw, "far").is_err() && outside.is_dir());
+        assert!(clean_up(&d, &hw, "../x").is_err() && clean_up(&d, &hw, "C:x").is_err());
+        clean_up(&d, &hw, "a").unwrap();
+        assert!(shared.is_dir());
+        clean_up(&d, &hw, "mine").unwrap();
+        assert!(!run.exists() && !hw.join("mine").exists());
+        let left: Value = serde_json::from_str(&fs::read_to_string(d.join("build.local.json")).unwrap()).unwrap();
+        assert!(left["sources"].get("mine").is_none() && left["sources"].get("ours").is_some());
         let _ = fs::remove_dir_all(&d);
     }
 }
