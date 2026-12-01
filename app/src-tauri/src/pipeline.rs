@@ -6,7 +6,7 @@ use crate::config::{
 use crate::localcfg;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
@@ -296,27 +296,11 @@ pub fn prepare_cutdown_input(
     }
 
     if fmt == "ostimng" {
-        let meshes = pack_root.join("meshes");
-        let search_root = if meshes.is_dir() {
-            meshes
-        } else {
-            pack_root.to_path_buf()
-        };
-        let mut hkx: HashMap<String, Vec<PathBuf>> = HashMap::new();
-        for e in WalkDir::new(&search_root)
-            .into_iter()
-            .filter_map(Result::ok)
-        {
-            let p = e.path();
-            if e.file_type().is_file()
-                && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hkx"))
-            {
-                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
-                    hkx.entry(stem.to_lowercase())
-                        .or_default()
-                        .push(p.to_path_buf());
-                }
-            }
+        // the scene list's lookup: a file by its name, else by the pack's animlists, which go along for the port
+        let (hkx, lists) = crate::scanner::index_hkx_lists(pack_root);
+        for lst in &lists {
+            let rel = lst.strip_prefix(pack_root).map_err(|e| e.to_string())?;
+            copy_file(lst, &dst_root.join(rel))?;
         }
         let mut copied = HashSet::new();
         for rel in scene_rel_files {
@@ -346,7 +330,14 @@ pub fn prepare_cutdown_input(
                     };
                     for src in paths {
                         if copied.insert(src.clone()) {
-                            let rel_hkx = src.strip_prefix(pack_root).map_err(|e| e.to_string())?;
+                            // an animlist path that climbs out of the pack: that clip is missing, not the run
+                            let Ok(rel_hkx) = src.strip_prefix(pack_root) else {
+                                missing.push(format!(
+                                    "{anim}_{ai}.hkx (outside the pack: {})",
+                                    src.display()
+                                ));
+                                continue;
+                            };
                             copy_file(src, &dst_root.join(rel_hkx))?;
                         }
                     }

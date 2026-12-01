@@ -59,6 +59,7 @@ elif fmt == "opensex":
                         "clips": ["%s_%d" % (a["id"], k) for k in range(n)]} for a in s["anims"] if a.get("id")]})
 else:
     import skyrim_scenes_slal as r
+    hkx = r.fnis_events(root)                         # each event's .hkx, by the FNIS lists: the app reads its length
     for s in r.read_scenes(root):
         if not s["human"]:                            # the port skips these: Cyberpunk has no creature bodies
             out["skipped"] += 1
@@ -67,6 +68,8 @@ else:
             "id": s["id"], "file": s["file"], "name": r.shown_name(s) or s["id"], "tags": s.get("tags") or [],
             "furniture": s.get("furniture") or "", "sexes": ["".join(a["sex"]) for a in s["actors"]],
             "stages": [{"stage": "s%d" % (i + 1), "animation": str(a["stage"]), "speed": 1.0,
-                        "clips": [e or "" for e in a["events"]]} for i, a in enumerate(s["anims"])]})
+                        "clips": [e or "" for e in a["events"]],
+                        "files": [hkx.get((e or "").lower(), "") for e in a["events"]]}
+                       for i, a in enumerate(s["anims"])]})
 
 json.dump(out, sys.stdout)

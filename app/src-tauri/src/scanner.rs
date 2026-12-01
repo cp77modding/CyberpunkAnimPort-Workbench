@@ -32,6 +32,8 @@ pub struct StageInfo {
     pub playback_speed: f64,
     pub clips: Vec<String>,
     pub hkx_count: usize,
+    /// each found clip's length, seconds, in clip order
+    pub seconds: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -58,6 +60,8 @@ pub struct SceneInfo {
     pub key: String,
     /// why this scene cannot be ported, empty when it can; the screen greys it out, the run refuses it
     pub why_not: String,
+    /// what will not play right in game, empty when nothing; shown on the scene, the port still runs it
+    pub warn: String,
 }
 
 const AUTHOR_HINTS: &[(&str, &str)] = &[
@@ -424,14 +428,29 @@ pub fn scan_packs_in(_repo: &Path, mods_dir: &Path) -> Result<Vec<PackInfo>, Str
     Ok(packs)
 }
 
-fn hkx_track_count(path: &Path) -> Option<u32> {
+/// (bone tracks, seconds) from an animation .hkx's hkaAnimation header
+fn hkx_header(path: &Path) -> Option<(u32, f32)> {
     let bytes = fs::read(path).ok()?;
     if bytes.starts_with(b"<?xml") {
         let s = String::from_utf8_lossy(&bytes);
-        let re = Regex::new(r#"<int name="numberOfTransformTracks">(\d+)</int>"#).ok()?;
-        return re.captures(&s)?.get(1)?.as_str().parse::<u32>().ok();
+        let get = |name: &str, kind: &str| {
+            // the value may be followed by a comment: x41200000 <!-- 10.0 --></real>
+            Regex::new(&format!(r#"<{kind} name="{name}">([^<]+)<"#))
+                .ok()?
+                .captures(&s)?
+                .get(1)
+                .map(|m| m.as_str().trim().to_string())
+        };
+        let nt = get("numberOfTransformTracks", "int")?.parse::<u32>().ok()?;
+        // a tagfile writes its reals as the float's bits in hex: x41200000 is 10.0
+        let d = get("duration", "real")?;
+        let dur = match d.strip_prefix('x') {
+            Some(h) => f32::from_bits(u32::from_str_radix(h, 16).ok()?),
+            None => d.parse::<f32>().ok()?,
+        };
+        return Some((nt, dur));
     }
-    let mut best: Option<(usize, u32)> = None;
+    let mut best: Option<(usize, u32, f32)> = None;
     for t in [3i32, 5i32] {
         let pat = t.to_le_bytes();
         let mut i = 0usize;
@@ -453,8 +472,8 @@ fn hkx_track_count(path: &Path) -> Option<u32> {
                         && (1..=400).contains(&nt)
                         && (0..=64).contains(&nf)
                     {
-                        if best.map(|(b, _)| idx < b).unwrap_or(true) {
-                            best = Some((idx, nt as u32));
+                        if best.map(|(b, _, _)| idx < b).unwrap_or(true) {
+                            best = Some((idx, nt as u32, dur));
                         }
                         break;
                     }
@@ -463,10 +482,34 @@ fn hkx_track_count(path: &Path) -> Option<u32> {
             i = idx + 1;
         }
     }
-    best.map(|(_, nt)| nt)
+    best.map(|(_, nt, dur)| (nt, dur))
+}
+
+/// a scene whose people's clips differ by more than a frame: Skyrim loops each on its own, our game does not yet
+/// (nightcitynet docs/design/cast-own-loops.md)
+fn uneven_lengths(stages: &[StageInfo]) -> String {
+    for st in stages {
+        let (lo, hi) = st
+            .seconds
+            .iter()
+            .fold((f32::MAX, 0f32), |(l, h), &s| (l.min(s), h.max(s)));
+        if st.seconds.len() > 1 && hi - lo > 1.0 / 30.0 + 1e-3 {
+            let each: Vec<String> = st.seconds.iter().map(|s| format!("{s:.1} s")).collect();
+            return format!(
+                "Varied animation lengths not supported ({})",
+                each.join(", ")
+            );
+        }
+    }
+    String::new()
 }
 
 fn index_hkx(root: &Path) -> HashMap<String, Vec<PathBuf>> {
+    index_hkx_lists(root).0
+}
+
+/// every .hkx by its animation name (lower case), and the animlists that named some of them
+pub fn index_hkx_lists(root: &Path) -> (HashMap<String, Vec<PathBuf>>, Vec<PathBuf>) {
     let mut map: HashMap<String, Vec<PathBuf>> = HashMap::new();
     let meshes = root.join("meshes");
     let search_root = if meshes.is_dir() {
@@ -474,25 +517,106 @@ fn index_hkx(root: &Path) -> HashMap<String, Vec<PathBuf>> {
     } else {
         root.to_path_buf()
     };
+    let mut lists = Vec::new();
     for e in WalkDir::new(&search_root)
         .into_iter()
         .filter_map(Result::ok)
     {
         let p = e.path();
-        if e.file_type().is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hkx")) {
+        if !e.file_type().is_file() {
+            continue;
+        }
+        if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hkx")) {
             if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
                 map.entry(stem.to_lowercase())
                     .or_default()
                     .push(p.to_path_buf());
             }
+        } else if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+            let n = name.to_lowercase();
+            if n.ends_with(".txt")
+                && (n.contains("animlist") || (n.starts_with("fnis_") && n.contains("_list")))
+            {
+                lists.push(p.to_path_buf());
+            }
         }
     }
-    map
+    // an animation named apart from its file (Bloo's BDG_Lay_Idle_0 plays Lay\L_Idle_0.hkx): the pack's animlist
+    // names the file, as the port reads it (skyrim_scenes_ostimng.listed_files); a file named for it wins
+    // only where the port reads lists and clips (skyrim_scenes_ostimng.clip_files' folders), or it shows a scene
+    // as portable that the port then drops
+    lists.retain(|l| in_port_folders(l));
+    for (event, path) in listed_files(&lists) {
+        if in_port_folders(&path) {
+            map.entry(event.to_lowercase())
+                .or_insert_with(|| vec![path]);
+        }
+    }
+    (map, lists)
+}
+
+fn in_port_folders(p: &Path) -> bool {
+    let s = p.to_string_lossy().replace('\\', "/").to_lowercase();
+    s.contains("/meshes/actors/character/animations/") || s.contains("/meshes/0sa/mod/0sex/anim/")
+}
+
+/// a path with its `..` taken out: an animlist names files as ..\BDG\Lay\L_Idle_0.hkx
+fn plain(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// (event, .hkx) from FNIS-format animlists: `b -a,Tn Event file.hkx`, the file relative to the list
+const LIST_KINDS: &[&str] = &["b", "s", "+", "a", "so", "fu", "fuo", "ofa"];
+
+fn listed_files(lists: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    for lst in lists {
+        let (Ok(bytes), Some(dir)) = (fs::read(lst), lst.parent()) else {
+            continue;
+        };
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            // a line's kind (b, s, +, fu, ...) first, as the port's skyrim_scenes_slal.fnis_events reads them
+            let line = line.trim_start_matches('\u{feff}');
+            let kind = line.split_whitespace().next().unwrap_or("");
+            if !LIST_KINDS.contains(&kind) {
+                continue;
+            }
+            let words: Vec<&str> = line
+                .split_whitespace()
+                .skip(1)
+                .filter(|w| !w.starts_with('-'))
+                .collect();
+            let Some(at) = words
+                .iter()
+                .position(|w| w.to_lowercase().ends_with(".hkx"))
+            else {
+                continue;
+            };
+            if at == 0 {
+                continue;
+            }
+            let path = plain(&dir.join(words[at].replace('\\', "/")));
+            if path.is_file() {
+                out.push((words[at - 1].to_string(), path));
+            }
+        }
+    }
+    out
 }
 
 /// the scene list helper's JSON as the screens show it; OStim clips get their .hkx found and track counted
 pub fn parse_scene_list(v: &Value, hkx: &HashMap<String, Vec<PathBuf>>) -> Vec<SceneInfo> {
-    let mut tracks_cache: HashMap<PathBuf, Option<u32>> = HashMap::new();
+    let mut tracks_cache: HashMap<PathBuf, Option<(u32, f32)>> = HashMap::new();
     let strs = |x: Option<&Value>| -> Vec<String> {
         x.and_then(|v| v.as_array())
             .map(|a| {
@@ -525,17 +649,29 @@ pub fn parse_scene_list(v: &Value, hkx: &HashMap<String, Vec<PathBuf>>) -> Vec<S
                 let clips = strs(st.get("clips"));
                 // OStim: the clips whose .hkx is in the pack; SexLab (no index): the named ones, its FNIS lists find the files
                 let named = clips.iter().filter(|c| !c.is_empty());
+                let mut seconds = Vec::new();
                 let hkx_count = if hkx.is_empty() {
+                    // SexLab: the helper names each event's file from the FNIS lists
+                    for f in strs(st.get("files")).iter().filter(|f| !f.is_empty()) {
+                        let path = PathBuf::from(f);
+                        if let Some((_, dur)) = *tracks_cache
+                            .entry(path.clone())
+                            .or_insert_with(|| hkx_header(&path))
+                        {
+                            seconds.push(dur);
+                        }
+                    }
                     named.count()
                 } else {
                     named
                         .filter_map(|c| hkx.get(&c.to_lowercase()).and_then(|p| p.first()))
                         .fold(0, |n, path| {
-                            if let Some(t) = *tracks_cache
+                            if let Some((t, dur)) = *tracks_cache
                                 .entry(path.clone())
-                                .or_insert_with(|| hkx_track_count(path))
+                                .or_insert_with(|| hkx_header(path))
                             {
                                 track_set.insert(t);
+                                seconds.push(dur);
                             }
                             n + 1
                         })
@@ -554,9 +690,11 @@ pub fn parse_scene_list(v: &Value, hkx: &HashMap<String, Vec<PathBuf>>) -> Vec<S
                     playback_speed: st.get("speed").and_then(|x| x.as_f64()).unwrap_or(1.0),
                     clips,
                     hkx_count,
+                    seconds,
                 }
             })
             .collect();
+        let warn = uneven_lengths(&stages);
         let sexes = strs(s.get("sexes"));
         out.push(SceneInfo {
             index: i + 1,
@@ -591,6 +729,7 @@ pub fn parse_scene_list(v: &Value, hkx: &HashMap<String, Vec<PathBuf>>) -> Vec<S
             next: s.get("next").and_then(|x| x.as_str()).map(String::from),
             key: String::new(),
             why_not: String::new(),
+            warn,
         });
     }
     out
@@ -709,5 +848,155 @@ mod tests {
         assert_eq!(s[0].tags, ["kiss"]);
         assert_eq!(s[0].stages[0].clips, ["S_A2_S1", "S_A1_S1"]);
         assert_eq!(s[1].error.as_deref(), Some("bad json"));
+    }
+
+    /// WB_PACK=<OStim pack folder> cargo test uneven_in_a_pack -- --ignored --nocapture: its binary .hkx lengths read
+    #[test]
+    #[ignore]
+    fn uneven_in_a_pack() {
+        let root = std::env::var("WB_PACK").expect("WB_PACK");
+        let repo = crate::config::find_repo_root().unwrap();
+        let s = scan_pack_scenes(&repo, &root, "ostimng").unwrap();
+        let read = s
+            .iter()
+            .filter(|x| x.stages.iter().any(|st| !st.seconds.is_empty()))
+            .count();
+        let warned: Vec<_> = s.iter().filter(|x| !x.warn.is_empty()).collect();
+        println!(
+            "{} scenes, {} with lengths read, {} warned",
+            s.len(),
+            read,
+            warned.len()
+        );
+        for x in warned.iter().filter(|x| x.id.contains("gazeFemale-06")) {
+            println!("{}: {}", x.id, x.warn);
+        }
+        assert!(read > 0, "no binary .hkx length read");
+    }
+
+    /// cargo test uneven_in_every_pack -- --ignored --nocapture: every local pack's scenes with varied lengths
+    #[test]
+    #[ignore]
+    fn uneven_in_every_pack() {
+        let repo = crate::config::find_repo_root().unwrap();
+        for p in scan_skyrim_mods(&repo).unwrap() {
+            let Ok(s) = scan_pack_scenes(&repo, &p.path, &p.format) else {
+                println!("ROW\t{}\t{}\tunreadable", p.name, p.format);
+                continue;
+            };
+            let read = s
+                .iter()
+                .filter(|x| x.stages.iter().any(|st| !st.seconds.is_empty()))
+                .count();
+            let warned = s.iter().filter(|x| !x.warn.is_empty()).count();
+            println!(
+                "ROW\t{}\t{}\t{}\t{}\t{}",
+                p.name,
+                p.format,
+                s.len(),
+                read,
+                warned
+            );
+            for x in s.iter().filter(|x| !x.warn.is_empty()) {
+                println!("WARN\t{}\t{}\t{}", p.name, x.id, x.warn);
+            }
+        }
+    }
+
+    #[test]
+    fn animlist_names_a_clip_s_file() {
+        let root = std::env::temp_dir().join(format!("wb_animlist_{}", std::process::id()));
+        let ad = root
+            .join("meshes")
+            .join("actors")
+            .join("character")
+            .join("animations")
+            .join("BDG");
+        fs::create_dir_all(ad.join("Lay")).unwrap();
+        for f in ["L_Idle_0.hkx", "BDG_Own_0.hkx"] {
+            fs::write(ad.join("Lay").join(f), "h").unwrap();
+        }
+        fs::write(
+            ad.join("ATT_BDG_animlist.txt"),
+            "\u{feff}b -Tn BDG_Lay_Idle_0 ..\\BDG\\Lay\\L_Idle_0.hkx\n' a comment\nb -a,Tn BDG_Lay_Again_0 Lay\\L_Idle_0.hkx\n\
+             b BDG_Gone_0 Lay\\Missing.hkx\nb -Tn BDG_Own_0 Lay\\L_Idle_0.hkx\ns -a BDG_Seq_0 Lay\\BDG_Own_0.hkx\n\
+             + -a BDG_Seq_1 Lay\\L_Idle_0.hkx\n",
+        )
+        .unwrap();
+        let (map, lists) = index_hkx_lists(&root);
+        fs::remove_dir_all(&root).ok();
+        let idle = ad.join("Lay").join("L_Idle_0.hkx");
+        assert_eq!(
+            map["bdg_lay_idle_0"],
+            vec![idle.clone()],
+            "the list's ..\\ path is the file"
+        );
+        assert_eq!(map["bdg_lay_again_0"], [idle]);
+        assert!(
+            !map.contains_key("bdg_gone_0"),
+            "a listed file that is not there"
+        );
+        assert!(
+            map["bdg_own_0"][0].ends_with("BDG_Own_0.hkx"),
+            "a file named for the animation wins"
+        );
+        assert_eq!(lists.len(), 1);
+        assert!(map.contains_key("bdg_seq_1"), "a + line of a sequence");
+        let outside = Path::new("D:/m/meshes/textures/x.hkx");
+        assert!(
+            !in_port_folders(outside),
+            "a clip outside the port's folders"
+        );
+    }
+
+    #[test]
+    fn uneven_clip_lengths_warn() {
+        let dir = std::env::temp_dir().join(format!("wb_uneven_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut hkx: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        // u_1 as a tagfile writes it: the float's bits in hex
+        let hex = format!("x{:08x} <!-- 2.95 -->", 2.95f32.to_bits());
+        for (clip, dur) in [
+            ("u_0", "16.0"),
+            ("u_1", hex.as_str()),
+            ("e_0", "3.0"),
+            ("e_1", "3.01"),
+        ] {
+            let p = dir.join(format!("{clip}.hkx"));
+            fs::write(
+                &p,
+                format!(
+                    "<?xml version=\"1.0\"?><int name=\"numberOfTransformTracks\">99</int>\
+                <real name=\"duration\">{dur}</real>"
+                ),
+            )
+            .unwrap();
+            hkx.insert(clip.into(), vec![p]);
+        }
+        let scene = |id: &str| {
+            serde_json::json!({"id": id, "file": format!("{id}.json"), "sexes": ["m", "f"],
+            "stages": [{"stage": "s1", "animation": id, "clips": [format!("{id}_0"), format!("{id}_1")]}]})
+        };
+        let s = parse_scene_list(
+            &serde_json::json!({"scenes": [scene("u"), scene("e")]}),
+            &hkx,
+        );
+        // SexLab: no index, each event's file named by the helper (the FNIS lists)
+        let f = |c: &str| hkx[c][0].to_string_lossy().to_string();
+        let sl = parse_scene_list(
+            &serde_json::json!({"scenes": [{"id": "L", "file": "L.json", "sexes": ["m", "f"],
+                "stages": [{"stage": "s1", "animation": "1", "clips": ["ev_a", "ev_b"],
+                            "files": [f("u_0"), f("u_1")]}]}]}),
+            &HashMap::new(),
+        );
+        fs::remove_dir_all(&dir).ok();
+        assert!(
+            sl[0].warn.contains("16.0 s, 3.0 s"),
+            "SexLab: {}",
+            sl[0].warn
+        );
+        assert_eq!(s[0].stages[0].seconds, [16.0, 2.95]);
+        assert!(s[0].warn.contains("16.0 s, 3.0 s"), "{}", s[0].warn);
+        assert_eq!(s[1].warn, "", "a third of a frame apart is one length");
     }
 }

@@ -1004,6 +1004,7 @@ export default function App() {
                             <td className="py-2.5 px-3">
                               <div className="font-medium text-zinc-100">{sc.name}</div>
                               {unportable(sc) && <div className="text-xs text-red-300">{unportable(sc)}</div>}
+                              {!unportable(sc) && sc.warn && <div className="text-xs text-amber-300">⚠ {sc.warn}</div>}
                               <div className="text-xs font-mono text-zinc-500">{sc.id}</div>
                             </td>
                             <td className="py-2.5 px-3">

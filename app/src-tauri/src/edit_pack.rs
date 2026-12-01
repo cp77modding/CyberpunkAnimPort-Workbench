@@ -730,13 +730,26 @@ mod ui_data {
         let repo = crate::config::find_roots().expect("repo").port;
         // UI_PACK: the pack whose graph and page the screens get (default opensex)
         let pack = std::env::var("UI_PACK").unwrap_or_else(|_| "opensex".into());
-        let v = serde_json::json!({
+        let mut v = serde_json::json!({
             "get_source": crate::source::get(&repo).unwrap(),
             "list_edit_packs": super::list(&repo).unwrap(),
             "pack_scene_graph": super::scene_graph(&repo, &pack).unwrap(),
             "get_workbench": crate::blender::list_workbench_scenes(&repo, &pack).unwrap(),
             "github_status": crate::github::status(&repo, &pack).unwrap(),
         });
+        // UI_SCAN: a Skyrim pack folder, whose scene list the port screen gets (every pack it opens shows it)
+        if let Ok(scan) = std::env::var("UI_SCAN") {
+            v["list_packs"] =
+                serde_json::to_value(crate::scanner::scan_packs(&repo).unwrap()).unwrap();
+            let fmt = if std::path::Path::new(&scan).join("SKSE").is_dir() {
+                "ostimng"
+            } else {
+                "sexlab"
+            };
+            v["list_pack_scenes"] =
+                serde_json::to_value(crate::scanner::scan_pack_scenes(&repo, &scan, fmt).unwrap())
+                    .unwrap();
+        }
         let out = std::env::var("UI_DATA").expect("UI_DATA");
         std::fs::write(out, serde_json::to_string(&v).unwrap()).unwrap();
     }
