@@ -23,20 +23,34 @@ impl Remotes {
         if self.push_slug == self.target_slug {
             branch.to_string()
         } else {
-            format!("{}:{branch}", self.push_slug.split('/').next().unwrap_or(""))
+            format!(
+                "{}:{branch}",
+                self.push_slug.split('/').next().unwrap_or("")
+            )
         }
     }
 }
 
 fn slug_of_remote(top: &Path, name: &str) -> Option<String> {
-    git(top, &["remote", "get-url", name], &[]).ok().and_then(|u| slug_of(&u))
+    git(top, &["remote", "get-url", name], &[])
+        .ok()
+        .and_then(|u| slug_of(&u))
 }
 
 pub fn remotes(top: &Path) -> Result<Remotes, String> {
-    let push_slug = slug_of_remote(top, "origin").ok_or("the animations clone's origin is not a GitHub repo")?;
+    let push_slug = slug_of_remote(top, "origin")
+        .ok_or("the animations clone's origin is not a GitHub repo")?;
     Ok(match slug_of_remote(top, "upstream") {
-        Some(up) => Remotes { target: "upstream".into(), target_slug: up, push_slug },
-        None => Remotes { target: "origin".into(), target_slug: push_slug.clone(), push_slug },
+        Some(up) => Remotes {
+            target: "upstream".into(),
+            target_slug: up,
+            push_slug,
+        },
+        None => Remotes {
+            target: "origin".into(),
+            target_slug: push_slug.clone(),
+            push_slug,
+        },
     })
 }
 
@@ -73,7 +87,10 @@ pub struct GitHubStatus {
 
 pub fn status(repo: &Path, pack: &str) -> Result<GitHubStatus, String> {
     let (top, _) = animations_repo(repo, pack)?;
-    let mut s = GitHubStatus { clone: top.to_string_lossy().into(), ..Default::default() };
+    let mut s = GitHubStatus {
+        clone: top.to_string_lossy().into(),
+        ..Default::default()
+    };
     match gh(&top, &["api", "user", "--jq", ".login"]) {
         Ok(u) => s.user = u,
         Err(e) => {
@@ -89,12 +106,23 @@ pub fn status(repo: &Path, pack: &str) -> Result<GitHubStatus, String> {
         s.mode = "fork".into();
         return Ok(s);
     }
-    let can = gh(&top, &["api", &format!("repos/{}", r.push_slug), "--jq", ".permissions.push"]);
+    let can = gh(
+        &top,
+        &[
+            "api",
+            &format!("repos/{}", r.push_slug),
+            "--jq",
+            ".permissions.push",
+        ],
+    );
     if can.as_deref() == Ok("true") {
         s.mode = "direct".into();
     } else {
         s.mode = "needs_fork".into();
-        s.note = format!("{} cannot push to {}: set up your fork to send pull requests", s.user, r.push_slug);
+        s.note = format!(
+            "{} cannot push to {}: set up your fork to send pull requests",
+            s.user, r.push_slug
+        );
     }
     Ok(s)
 }
@@ -106,8 +134,11 @@ pub fn fork(repo: &Path, pack: &str) -> Result<GitHubStatus, String> {
     if slug_of_remote(&top, "upstream").is_some() {
         return status(repo, pack);
     }
-    gh(&top, &["repo", "fork", "--remote", "--remote-name", "origin"])
-        .map_err(|e| format!("gh repo fork failed: {e}"))?;
+    gh(
+        &top,
+        &["repo", "fork", "--remote", "--remote-name", "origin"],
+    )
+    .map_err(|e| format!("gh repo fork failed: {e}"))?;
     status(repo, pack)
 }
 
@@ -117,9 +148,17 @@ mod tests {
 
     #[test]
     fn a_forks_branch_is_named_by_its_owner() {
-        let mine = Remotes { target: "origin".into(), target_slug: "a/x".into(), push_slug: "a/x".into() };
+        let mine = Remotes {
+            target: "origin".into(),
+            target_slug: "a/x".into(),
+            push_slug: "a/x".into(),
+        };
         assert_eq!(mine.head("b"), "b");
-        let fork = Remotes { target: "upstream".into(), target_slug: "a/x".into(), push_slug: "me/x".into() };
+        let fork = Remotes {
+            target: "upstream".into(),
+            target_slug: "a/x".into(),
+            push_slug: "me/x".into(),
+        };
         assert_eq!(fork.head("b"), "me:b");
     }
 

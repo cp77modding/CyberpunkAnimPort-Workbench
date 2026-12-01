@@ -135,7 +135,11 @@ fn default_branch(top: &Path, remote: &str) -> Result<String, String> {
 
 /// the pack's files the local commits changed against `from` (remote/branch): (path, deleted)
 fn committed_since(top: &Path, rel: &str, from: &str) -> Result<Vec<(String, bool)>, String> {
-    let out = git(top, &["diff", "--name-status", "-z", from, "HEAD", "--", rel], &[])?;
+    let out = git(
+        top,
+        &["diff", "--name-status", "-z", from, "HEAD", "--", rel],
+        &[],
+    )?;
     let mut res = Vec::new();
     let mut it = out.split('\0').filter(|l| !l.is_empty());
     while let Some(st) = it.next() {
@@ -172,7 +176,8 @@ fn families_of(sets: &str) -> Vec<String> {
 fn of_sets(path: &str, families: &[String]) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     // only the animation glbs: the cooked .anims and the archive are rebuilt from them at release; never a picture
-    name.ends_with(".anims.glb") && families
+    name.ends_with(".anims.glb")
+        && families
             .iter()
             .any(|f| name.starts_with(&format!("{f}_")) || name.starts_with(&format!("{f}.")))
 }
@@ -254,7 +259,9 @@ pub(crate) fn finish(
     let names = sets_of(&edited)?;
     if names.is_empty() {
         // an empty --sets file would cook the whole pack
-        return Err("The edited stages name no animation set in stages.json: nothing to cook.".into());
+        return Err(
+            "The edited stages name no animation set in stages.json: nothing to cook.".into(),
+        );
     }
     fs::write(&sets, names.join("\n")).map_err(|e| e.to_string())?;
     let only = sets.to_string_lossy().to_string();
@@ -356,7 +363,8 @@ fn make_pr(
             }
             fs::copy(top.join(path), &dst).map_err(|e| format!("{path}: {e}"))?;
         }
-        let mut body = format!("{title}\n\nEdited in Blender with CyberpunkAnimPort-Workbench. Stages:\n\n");
+        let mut body =
+            format!("{title}\n\nEdited in Blender with CyberpunkAnimPort-Workbench. Stages:\n\n");
         for (_, stage, scene) in edited {
             body += &format!("- {scene} {stage}\n");
         }
@@ -365,7 +373,9 @@ fn make_pr(
         add.extend(touched.iter().copied());
         git(&wt, &add, &skip)?;
         if git(&wt, &["diff", "--cached", "--quiet"], &skip).is_ok() {
-            return Err(format!("The edited sets already match {from}: there is nothing to send."));
+            return Err(format!(
+                "The edited sets already match {from}: there is nothing to send."
+            ));
         }
         git(&wt, &["commit", "-q", "-m", title], &skip)?;
         job.log(st, &format!("Pushing {branch} to {}...", rm.push_slug));
@@ -373,8 +383,18 @@ fn make_pr(
         let head = rm.head(&branch);
         let out = Command::new("gh")
             .args([
-                "pr", "create", "--repo", &rm.target_slug, "--base", &base, "--head", &head, "--title",
-                title, "--body", &body,
+                "pr",
+                "create",
+                "--repo",
+                &rm.target_slug,
+                "--base",
+                &base,
+                "--head",
+                &head,
+                "--title",
+                title,
+                "--body",
+                &body,
             ])
             .current_dir(&wt)
             .envs(base_env())
@@ -403,7 +423,10 @@ fn make_pr(
     }
     // the local branch is only the push's: kept, it piles up one per attempt
     if let Err(e) = git(top, &["branch", "-D", &branch], &[]) {
-        job.log(st, &format!("WARNING: the branch {branch} was not deleted: {e}"));
+        job.log(
+            st,
+            &format!("WARNING: the branch {branch} was not deleted: {e}"),
+        );
     }
     res
 }
@@ -472,7 +495,8 @@ mod tests {
         println!("result {r}");
         let (top, rel) = super::animations_repo(&repo, "opensex").expect("animations repo");
         let cfg = crate::config::load_config(&repo).unwrap();
-        let run = crate::config::resolve_rel(&repo, cfg["sources"]["opensex"]["run"].as_str().unwrap());
+        let run =
+            crate::config::resolve_rel(&repo, cfg["sources"]["opensex"]["run"].as_str().unwrap());
         let fam = super::families_of(&std::fs::read_to_string(run.join("edit_sets.txt")).unwrap());
         for (p, d) in super::changed_files(&top, &rel).unwrap() {
             if super::of_sets(&p, &fam) {
@@ -487,28 +511,58 @@ mod tests {
     fn a_real_pr() {
         let repo = crate::config::find_roots().expect("repo").port;
         let job = crate::pipeline::Job::new(None, "edit", "package");
-        let r = super::finish(&job, &repo, "opensex", true, "Blender edits: stasta, stakne").expect("pr");
+        let r = super::finish(
+            &job,
+            &repo,
+            "opensex",
+            true,
+            "Blender edits: stasta, stakne",
+        )
+        .expect("pr");
         println!("result {r}");
     }
 
     #[test]
     fn a_pr_carries_only_the_edited_sets() {
-        let fam = super::families_of("opensex\\anims\\npc\\stasta_ma.anims\nopensex/anims/npc/kneafo_wa.anims\n");
+        let fam = super::families_of(
+            "opensex\\anims\\npc\\stasta_ma.anims\nopensex/anims/npc/kneafo_wa.anims\n",
+        );
         let solo = super::families_of("x/solo.anims\n");
         assert_eq!(solo, ["solo"]);
-        assert!(super::of_sets("opensex/glb/opensex/anims/npc/solo.anims.glb", &solo));
+        assert!(super::of_sets(
+            "opensex/glb/opensex/anims/npc/solo.anims.glb",
+            &solo
+        ));
         assert_eq!(fam, ["kneafo", "stasta"]);
-        assert!(!super::of_sets("opensex/depot/opensex/anims/man_big/stasta_ma_man_big.anims", &fam));
-        assert!(!super::of_sets("opensex/archive/pc/mod/opensex.archive", &fam));
-        assert!(!super::of_sets("opensex/glb/opensex/anims/npc/3plying_ma.anims.glb", &fam));
+        assert!(!super::of_sets(
+            "opensex/depot/opensex/anims/man_big/stasta_ma_man_big.anims",
+            &fam
+        ));
+        assert!(!super::of_sets(
+            "opensex/archive/pc/mod/opensex.archive",
+            &fam
+        ));
+        assert!(!super::of_sets(
+            "opensex/glb/opensex/anims/npc/3plying_ma.anims.glb",
+            &fam
+        ));
         assert!(!super::of_sets("opensex/scene-list.json", &fam));
-        assert!(super::of_sets("opensex/glb/opensex/anims/player/stasta_pma.anims.glb", &fam));
-        assert!(super::of_sets("opensex/glb/opensex/anims/npc/stasta_ma.anims.glb", &fam));
+        assert!(super::of_sets(
+            "opensex/glb/opensex/anims/player/stasta_pma.anims.glb",
+            &fam
+        ));
+        assert!(super::of_sets(
+            "opensex/glb/opensex/anims/npc/stasta_ma.anims.glb",
+            &fam
+        ));
         assert!(!super::of_sets("opensex/glb/stasta_ma.gif", &fam));
         assert!(!super::of_sets("opensex/glb/stasta_ma.png", &fam));
         // a family is never a prefix of a longer one
         let kne = super::families_of("opensex\\anims\\npc\\kne_ma.anims");
-        assert!(!super::of_sets("opensex/glb/opensex/anims/npc/knelyb_ma.anims.glb", &kne));
+        assert!(!super::of_sets(
+            "opensex/glb/opensex/anims/npc/knelyb_ma.anims.glb",
+            &kne
+        ));
     }
 }
 
@@ -557,9 +611,17 @@ pub fn scene_graph(repo: &Path, pack: &str) -> Result<Vec<GraphScene>, String> {
         let mut pages: Vec<String> = anims
             .iter()
             .flat_map(|a| {
-                a["id"].as_str().into_iter().chain(a["animation"].as_str()).chain(
-                    a["events"].as_array().into_iter().flatten().filter_map(|e| e.as_str()),
-                )
+                a["id"]
+                    .as_str()
+                    .into_iter()
+                    .chain(a["animation"].as_str())
+                    .chain(
+                        a["events"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|e| e.as_str()),
+                    )
             })
             .map(|a| {
                 let a = a.trim_start_matches('_').to_lowercase();
@@ -610,11 +672,21 @@ mod graph_tests {
         for p in super::list(&repo).expect("packs") {
             let g = super::scene_graph(&repo, &p.id);
             let page = crate::blender::list_workbench_scenes(&repo, &p.id);
-            println!("{}: graph {:?}, page {:?}", p.id, g.as_ref().map(|g| g.len()), page.as_ref().map(|p| p.len()));
+            println!(
+                "{}: graph {:?}, page {:?}",
+                p.id,
+                g.as_ref().map(|g| g.len()),
+                page.as_ref().map(|p| p.len())
+            );
             let g = g.unwrap_or_else(|e| panic!("{} graph: {e}", p.id));
             page.unwrap_or_else(|e| panic!("{} page: {e}", p.id));
             // a pack whose scenes all read as hubs could not be edited at all (billyy's SexLab "events")
-            assert!(g.iter().any(|s| s.why_not.is_empty() && !s.name.contains("restored")), "{}: no scene opens", p.id);
+            assert!(
+                g.iter()
+                    .any(|s| s.why_not.is_empty() && !s.name.contains("restored")),
+                "{}: no scene opens",
+                p.id
+            );
         }
     }
 

@@ -138,9 +138,32 @@ pub fn clean_up(repo: &Path, handoff_work: &Path, id: &str) -> Result<(), String
     let cfg = load_config(repo)?;
     let src = &cfg["sources"][id];
     let pack = src["pack"].as_str().unwrap_or(id);
-    if crate::config::get_packs_dir(repo, &cfg).join(pack).is_dir() {
-        return Err(format!("{id} ships in the packs repo ({pack}): it is not cleaned up"));
+    if pack.is_empty() || pack.contains(['/', '\\', '.', ':']) {
+        return Err(format!("{id}: \"{pack}\" is not a pack folder name"));
     }
+    // a folder in the packs repo ships only when git tracks it; an untracked one is this port's own package output
+    let packs = crate::config::get_packs_dir(repo, &cfg);
+    let out_dir = packs.join(pack);
+    let drop_out = out_dir.is_dir() && {
+        let tracked =
+            crate::edit_pack::git(&packs, &["ls-files", "--", pack], &[]).map_err(|e| {
+                format!(
+                    "{id}: cannot tell whether {} ships ({e}): it is not cleaned up",
+                    out_dir.display()
+                )
+            })?;
+        if !tracked.trim().is_empty() {
+            return Err(format!(
+                "{id} ships in the packs repo ({pack}): it is not cleaned up"
+            ));
+        }
+        let shared = cfg["sources"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .any(|(other, s)| other != id && s["pack"].as_str().unwrap_or(other) == pack);
+        !shared
+    };
     // only a run under the port's work folder: a "run" pointing anywhere else is not ours to delete
     let work = crate::config::get_work_dir(repo, &cfg);
     if let Some(run) = src["run"].as_str().map(Path::new) {
@@ -152,15 +175,25 @@ pub fn clean_up(repo: &Path, handoff_work: &Path, id: &str) -> Result<(), String
         let canon = run.canonicalize().ok();
         // a run another source also points at (or into) stays: only this port's entry goes
         let shared = canon.as_ref().is_some_and(|r| {
-            cfg["sources"].as_object().into_iter().flatten().any(|(other, s)| {
-                other != id
-                    && s["run"].as_str().and_then(|o| Path::new(o).canonicalize().ok())
-                        .is_some_and(|o| o.starts_with(r) || r.starts_with(&o))
-            })
+            cfg["sources"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .any(|(other, s)| {
+                    other != id
+                        && s["run"]
+                            .as_str()
+                            .and_then(|o| Path::new(o).canonicalize().ok())
+                            .is_some_and(|o| o.starts_with(r) || r.starts_with(&o))
+                })
         });
         if run.exists() && !shared {
             if !inside {
-                return Err(format!("{} is outside {}: not deleted", run.display(), work.display()));
+                return Err(format!(
+                    "{} is outside {}: not deleted",
+                    run.display(),
+                    work.display()
+                ));
             }
             fs::remove_dir_all(run).map_err(|e| format!("{}: {e}", run.display()))?;
         }
@@ -168,6 +201,9 @@ pub fn clean_up(repo: &Path, handoff_work: &Path, id: &str) -> Result<(), String
     let stages = handoff_work.join(id);
     if stages.is_dir() {
         fs::remove_dir_all(&stages).map_err(|e| format!("{}: {e}", stages.display()))?;
+    }
+    if drop_out {
+        fs::remove_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     }
     crate::localcfg::update(repo, |m| {
         if let Some(s) = m.get_mut("sources").and_then(|s| s.as_object_mut()) {
@@ -238,14 +274,32 @@ mod tests {
         let run = work.join("runs").join("mine");
         fs::create_dir_all(&run).unwrap();
         fs::write(run.join("manifest.json"), "[]").unwrap();
-        fs::create_dir_all(d.join("packs").join("ours")).unwrap();
+        // the packs repo: "ours" tracked by git (ships), "loc" a local port's untracked package output
+        let packs = d.join("packs");
+        fs::create_dir_all(packs.join("ours")).unwrap();
+        fs::write(packs.join("ours").join("f"), "x").unwrap();
+        let g = |a: &[&str]| crate::edit_pack::git(&packs, a, &[]).unwrap();
+        g(&["init", "-q"]);
+        g(&["add", "ours"]);
+        g(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "t",
+        ]);
+        fs::create_dir_all(packs.join("loc")).unwrap();
+        fs::write(packs.join("loc").join("a.archive"), "x").unwrap();
         let shared = work.join("runs").join("shared");
         fs::create_dir_all(&shared).unwrap();
         let outside = d.join("elsewhere");
         fs::create_dir_all(&outside).unwrap();
         let cfg = serde_json::json!({"tools": {}, "work": work, "packs": d.join("packs"), "sources": {
             "mine": {"run": run}, "ours": {"run": work.join("runs").join("o"), "pack": "ours"}, "far": {"run": outside},
-            "a": {"run": shared}, "b": {"run": shared}}});
+            "a": {"run": shared}, "b": {"run": shared}, "loc": {"run": work.join("runs").join("loc")}}});
         fs::write(d.join("build.local.json"), cfg.to_string()).unwrap();
         fs::write(d.join("build.json"), r#"{"sources": {"shipped": {}}}"#).unwrap();
         let hw = d.join("hw");
@@ -259,7 +313,10 @@ mod tests {
         assert!(shared.is_dir());
         clean_up(&d, &hw, "mine").unwrap();
         assert!(!run.exists() && !hw.join("mine").exists());
-        let left: Value = serde_json::from_str(&fs::read_to_string(d.join("build.local.json")).unwrap()).unwrap();
+        clean_up(&d, &hw, "loc").unwrap();
+        assert!(!packs.join("loc").exists() && packs.join("ours").join("f").is_file());
+        let left: Value =
+            serde_json::from_str(&fs::read_to_string(d.join("build.local.json")).unwrap()).unwrap();
         assert!(left["sources"].get("mine").is_none() && left["sources"].get("ours").is_some());
         let _ = fs::remove_dir_all(&d);
     }
