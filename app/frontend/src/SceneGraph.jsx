@@ -66,11 +66,9 @@ export default function SceneGraph({ scenes, selected, onToggle, highlight }) {
                   <span className={`w-56 shrink-0 truncate px-2 py-1 rounded border ${on ? 'border-amber-500 bg-amber-500/20 text-amber-300' : 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}>
                     {s.name || s.id}
                   </span>
-                  {s.stages.map((st, i) => (
-                    <React.Fragment key={st.stage}>
-                      {i > 0 && <span className="text-zinc-600">→</span>}
-                      <span className="px-1.5 py-1 rounded bg-zinc-800 text-zinc-400 font-mono">{st.stage}</span>
-                    </React.Fragment>
+                  {/* the graph's scene carries its Blender page names, not stages (edit_pack::GraphScene) */}
+                  {(s.pages || []).map(p => (
+                    <span key={p} className="px-1.5 py-1 rounded bg-zinc-800 text-zinc-400 font-mono truncate">{p}</span>
                   ))}
                 </div>
               )

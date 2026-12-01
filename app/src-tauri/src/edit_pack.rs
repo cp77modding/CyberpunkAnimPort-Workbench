@@ -535,7 +535,7 @@ pub fn scene_graph(repo: &Path, pack: &str) -> Result<Vec<GraphScene>, String> {
     let p = get_packs_dir(repo, &cfg).join(folder).join("scenes.json");
     let txt = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     let all: Value = serde_json::from_str(&txt).map_err(|e| format!("{}: {e}", p.display()))?;
-    let stage = regex::Regex::new(r"_s\d+$").map_err(|e| e.to_string())?;
+    let stage = regex::Regex::new(r"(_a\d+)?_s\d+$").map_err(|e| e.to_string())?;
     let on_page: Vec<String> = crate::blender::list_workbench_scenes(repo, pack)?
         .into_iter()
         .map(|s| s.scene)
@@ -552,9 +552,15 @@ pub fn scene_graph(repo: &Path, pack: &str) -> Result<Vec<GraphScene>, String> {
             .filter_map(|v| v.as_str().map(String::from))
             .collect();
         goes.dedup();
+        // OpenSex names a stage's clip by "id", OStim NG by "animation"; SexLab lists each actor's in "events"
+        // (B_B_3pFFMCG_A1_S1)
         let mut pages: Vec<String> = anims
             .iter()
-            .filter_map(|a| a["id"].as_str())
+            .flat_map(|a| {
+                a["id"].as_str().into_iter().chain(a["animation"].as_str()).chain(
+                    a["events"].as_array().into_iter().flatten().filter_map(|e| e.as_str()),
+                )
+            })
             .map(|a| {
                 let a = a.trim_start_matches('_').to_lowercase();
                 stage.replace(&a, "").to_string()
@@ -597,6 +603,21 @@ pub fn scene_graph(repo: &Path, pack: &str) -> Result<Vec<GraphScene>, String> {
 
 #[cfg(test)]
 mod graph_tests {
+    /// every pack of ours opens: its graph and its Blender page read without an error
+    #[test]
+    fn every_pack_of_ours_opens() {
+        let repo = crate::config::find_roots().expect("repo").port;
+        for p in super::list(&repo).expect("packs") {
+            let g = super::scene_graph(&repo, &p.id);
+            let page = crate::blender::list_workbench_scenes(&repo, &p.id);
+            println!("{}: graph {:?}, page {:?}", p.id, g.as_ref().map(|g| g.len()), page.as_ref().map(|p| p.len()));
+            let g = g.unwrap_or_else(|e| panic!("{} graph: {e}", p.id));
+            page.unwrap_or_else(|e| panic!("{} page: {e}", p.id));
+            // a pack whose scenes all read as hubs could not be edited at all (billyy's SexLab "events")
+            assert!(g.iter().any(|s| s.why_not.is_empty() && !s.name.contains("restored")), "{}: no scene opens", p.id);
+        }
+    }
+
     /// every scene the Blender page lists is reachable from the graph: ticking a box can show any of them
     #[test]
     fn the_graph_names_the_blender_pages_scenes() {
@@ -635,12 +656,14 @@ mod ui_data {
     #[ignore]
     fn dump_ui_data() {
         let repo = crate::config::find_roots().expect("repo").port;
+        // UI_PACK: the pack whose graph and page the screens get (default opensex)
+        let pack = std::env::var("UI_PACK").unwrap_or_else(|_| "opensex".into());
         let v = serde_json::json!({
             "get_source": crate::source::get(&repo).unwrap(),
             "list_edit_packs": super::list(&repo).unwrap(),
-            "pack_scene_graph": super::scene_graph(&repo, "opensex").unwrap(),
-            "get_workbench": crate::blender::list_workbench_scenes(&repo, "opensex").unwrap(),
-            "github_status": crate::github::status(&repo, "opensex").unwrap(),
+            "pack_scene_graph": super::scene_graph(&repo, &pack).unwrap(),
+            "get_workbench": crate::blender::list_workbench_scenes(&repo, &pack).unwrap(),
+            "github_status": crate::github::status(&repo, &pack).unwrap(),
         });
         let out = std::env::var("UI_DATA").expect("UI_DATA");
         std::fs::write(out, serde_json::to_string(&v).unwrap()).unwrap();
